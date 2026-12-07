@@ -1,5 +1,4 @@
 using System;
-using System.Buffers;
 using System.Collections.Generic;
 
 namespace ZFramework.GAS
@@ -7,13 +6,25 @@ namespace ZFramework.GAS
     /// <summary>Explicit owner for detached work. The origin spec is provenance, not lifetime ownership.</summary>
     public sealed class GameplayTaskHost
     {
-        private readonly List<GameplayAbilityTask> _tasks = new();
-        private readonly List<(GameplayAbilityTask task, long run)> _frame = new();
+        // During a traversal slots never move or get reused. New runs append past its initial boundary.
+        private readonly List<GameplayAbilityTask> _slots = new();
+        internal readonly bool OwnsAbilityTasks;
+        public GameplayTaskHost() { }
+        internal GameplayTaskHost(bool ownsAbilityTasks) => OwnsAbilityTasks = ownsAbilityTasks;
+        private int _visits;
         private bool _clearing, _ticking;
-
         public GameplayAbilityTask CurrentTask { get; internal set; }
-        public int Count => _tasks.Count;
-        public GameplayAbilityTask this[int index] => _tasks[index];
+        public int Count { get; private set; }
+        public GameplayAbilityTask this[int index]
+        {
+            get
+            {
+                if (Count == _slots.Count) return _slots[index];
+                if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                foreach (var task in _slots) if (task != null && index-- == 0) return task;
+                throw new InvalidOperationException("Inconsistent task count.");
+            }
+        }
 
         public void Start(GameplayAbilitySpec origin, GameplayAbilityTask task)
             => Start(origin, task, origin?.ActivationVersion ?? 0);
@@ -23,79 +34,105 @@ namespace ZFramework.GAS
             if (task == null) throw new ArgumentNullException(nameof(task));
             if (_clearing) throw new InvalidOperationException("Task host is shutting down.");
             if (task.IsActive) throw new InvalidOperationException("Task already has a host.");
+            task.Host?.Unlink(task); // Completed during a callback; its old slot may still be pending cleanup.
+            task.Host = this;
+            task.Slot = _slots.Count;
+            _slots.Add(task);
+            Count++;
+            // A cast's lifetime task is normally registered first and is the last one to end.
+            if (OwnsAbilityTasks && origin.RegisteredTasks++ == 0) origin.FirstRegisteredTask = task;
             CurrentTask = task;
-            _tasks.Add(task);
             task.Begin(origin, activationVersion);
         }
 
         public void Tick(float deltaTime)
         {
             if (_ticking) throw new InvalidOperationException("GameplayTaskHost.Tick cannot be called reentrantly.");
-            if (_tasks.Count == 0) { CurrentTask = null; return; }
+            if (Count == 0) { CurrentTask = null; return; }
             _ticking = true;
+            _visits++;
             try
             {
-                CurrentTask = null;
-                for (int i = _tasks.Count - 1; i >= 0; i--) _frame.Add((_tasks[i], _tasks[i].RunVersion));
-                for (int i = 0; i < _frame.Count; i++)
+                for (int i = _slots.Count - 1; i >= 0; i--)
                 {
-                    var (task, run) = _frame[i];
-                    if (task.RunVersion != run) continue;
+                    var task = _slots[i];
+                    if (task == null) continue;
                     CurrentTask = task;
                     task.Advance(deltaTime);
-                    if (task.RunVersion == run && !task.IsActive) _tasks.Remove(task);
+                    if (!task.IsActive && _slots[i] != null) Unlink(task);
                 }
                 CurrentTask = null;
             }
-            finally { _frame.Clear(); _ticking = false; }
+            finally { _ticking = false; EndVisit(); }
+        }
+
+        private void Unlink(GameplayAbilityTask task)
+        {
+            if (OwnsAbilityTasks)
+            {
+                var origin = task.Ability;
+                origin.RegisteredTasks--;
+                if (ReferenceEquals(origin.FirstRegisteredTask, task)) origin.FirstRegisteredTask = null;
+            }
+            task.Host = null;
+            Count--;
+            if (_visits == 0 && task.Slot == _slots.Count - 1) _slots.RemoveAt(task.Slot);
+            else
+            {
+                _slots[task.Slot] = null;
+                if (_visits == 0) Compact();
+            }
+        }
+
+        private void EndVisit() { if (--_visits == 0 && Count != _slots.Count) Compact(); }
+
+        private void Compact()
+        {
+            if (Count == 0) { _slots.Clear(); return; }
+            int write = 0;
+            for (int i = 0; i < _slots.Count; i++)
+                if (_slots[i] is { } t)
+                {
+                    if (write != i) _slots[write] = t;
+                    t.Slot = write++;
+                }
+            _slots.RemoveRange(write, _slots.Count - write);
         }
 
         public bool Cancel(GameplayAbilityTask task)
         {
-            if (task == null || !_tasks.Remove(task)) return false;
+            if (task?.Host != this) return false;
+            Unlink(task);
             task.CancelInternal();
             return true;
         }
 
         internal void Cancel(GameplayAbilitySpec ability, int activationVersion)
         {
-            int count = _tasks.Count;
-            if (count == 0) return;
-            if (count == 1)
+            if (ability != null && OwnsAbilityTasks)
             {
-                GameplayAbilityTask t = _tasks[0];
-                if (ReferenceEquals(t.Ability, ability) && t.ActivationVersion == activationVersion) Cancel(t);
-                return;
-            }
-            var snapshot = ArrayPool<(GameplayAbilityTask task, long run)>.Shared.Rent(count);
-            for (int i = 0; i < count; i++) snapshot[i] = (_tasks[i], _tasks[i].RunVersion);
-            try
-            {
-                for (int i = count - 1; i >= 0; i--)
+                if (ability.RegisteredTasks == 0) return;
+                if (ability.RegisteredTasks == 1 && ability.FirstRegisteredTask is { } only)
                 {
-                    var (t, run) = snapshot[i];
-                    if (t.RunVersion == run && ReferenceEquals(t.Ability, ability) && t.ActivationVersion == activationVersion)
-                        Cancel(t);
+                    if (only.ActivationVersion == activationVersion) Cancel(only);
+                    return;
                 }
             }
-            finally { ArrayPool<(GameplayAbilityTask, long)>.Shared.Return(snapshot, clearArray: true); }
+            _visits++;
+            try
+            {
+                for (int i = _slots.Count - 1; i >= 0; i--)
+                    if (_slots[i] is { } t && (ability == null ||
+                        (ReferenceEquals(t.Ability, ability) && t.ActivationVersion == activationVersion))) Cancel(t);
+            }
+            finally { EndVisit(); }
         }
 
         public void Clear()
         {
             if (_clearing) return;
             _clearing = true;
-            try
-            {
-                while (_tasks.Count > 0)
-                {
-                    int last = _tasks.Count - 1;
-                    GameplayAbilityTask t = _tasks[last];
-                    _tasks.RemoveAt(last);
-                    t.CancelInternal();
-                }
-                CurrentTask = null;
-            }
+            try { Cancel(null, 0); CurrentTask = null; }
             finally { _clearing = false; }
         }
     }

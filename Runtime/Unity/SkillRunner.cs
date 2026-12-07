@@ -76,27 +76,48 @@ namespace ZFramework.GAS.Unity
         }
 
         public AbilityActivationCheck CanCast(GameplayAbilityAsset asset, EffectEvaluationContext values = null)
+            => Preview(asset, default, values, checkTarget: false);
+
+        /// <summary>Preview the same project input gate used by TryCast, without activating or committing.</summary>
+        public AbilityActivationCheck CanCastAt(GameplayAbilityAsset asset, SkillCastTarget target, EffectEvaluationContext values = null)
+            => Preview(asset, in target, values, checkTarget: true);
+
+        private AbilityActivationCheck Preview(GameplayAbilityAsset asset, in SkillCastTarget target, EffectEvaluationContext values, bool checkTarget)
         {
             if (asset == null || !_skills.TryGetValue(asset, out Entry entry))
                 return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能未授予");
+            return Evaluate(asset, entry, in target, values, checkTarget, false, out _);
+        }
+
+        private AbilityActivationCheck Evaluate(GameplayAbilityAsset asset, Entry entry, in SkillCastTarget target,
+            EffectEvaluationContext values, bool checkTarget, bool activate, out Prepared prepared)
+        {
+            prepared = null;
             if (entry.Spec.IsActive || !entry.Spec.IsGranted) return _owner.CheckActivation(entry.Spec);
 #if UNITY_EDITOR
             Refresh(asset, entry);
 #endif
-            return _owner.CheckActivation(entry.Spec, Prepare(asset, entry, values).Values);
+            prepared = Prepare(asset, entry, values);
+            if (checkTarget)
+            {
+                if (!target.IsCurrent) return new AbilityActivationCheck(AbilityActivationResult.Blocked, "目标单位已回收");
+                var rule = _services?.Get<ISkillCastValidator>();
+                if (rule != null)
+                {
+                    var check = rule.Check(asset, entry.Spec, in target, prepared.Values);
+                    if (!check.Succeeded) return check;
+                }
+            }
+            return activate ? _owner.TryActivateAbility(entry.Spec, prepared.Values, entry.AutoCommit)
+                : _owner.CheckActivation(entry.Spec, prepared.Values);
         }
 
         public AbilityActivationCheck TryCast(GameplayAbilityAsset asset, SkillCastTarget target = default, EffectEvaluationContext values = null)
         {
             Entry entry = _skills[asset];
-            if (entry.Spec.IsActive || !entry.Spec.IsGranted) return _owner.CheckActivation(entry.Spec);
-#if UNITY_EDITOR
-            Refresh(asset, entry);
-#endif
-            Prepared prepared = Prepare(asset, entry, values);
-            GameplayAbilitySpec spec = entry.Spec;
-            AbilityActivationCheck result = _owner.TryActivateAbility(spec, prepared.Values, entry.AutoCommit);
+            AbilityActivationCheck result = Evaluate(asset, entry, in target, values, true, true, out Prepared prepared);
             if (!result.Succeeded) return result;
+            GameplayAbilitySpec spec = entry.Spec;
 
             SkillExecutionContext execution = prepared.Context;
             ExecutionLifetimeTask lifetime = prepared.Lifetime;
@@ -132,16 +153,10 @@ namespace ZFramework.GAS.Unity
 
             internal void FinishIfIdle()
             {
-                if (!IsActive) return;
-                AbilitySystemComponent owner = Ability.Owner;
-                for (int i = 0; i < owner.ActiveTaskCount; i++)
-                {
-                    GameplayAbilityTask t = owner.GetActiveTask(i);
-                    if (!ReferenceEquals(t, this) && t.IsActive && ReferenceEquals(t.Ability, Ability)) return;
-                }
+                if (!IsActive || !Execution.IsCastActive || Ability.ActiveOwnedTasks != 1) return;
                 Execution.Status = "完成";
                 Complete();
-                owner.EndAbility(Ability);
+                Ability.Owner.EndAbility(Ability);
             }
 
             protected override void OnEnd(bool cancelled) { if (cancelled) Execution.Status = "已取消"; }

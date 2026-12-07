@@ -45,18 +45,36 @@ namespace ZFramework.GAS.Unity
         }
     }
 
+    /// <summary>Optional project rule, registered with SkillUnitServices.Set. Check must not mutate game state.</summary>
+    public interface ISkillCastValidator
+    {
+        AbilityActivationCheck Check(GameplayAbilityAsset asset, GameplayAbilitySpec ability,
+            in SkillCastTarget target, EffectEvaluationContext values);
+    }
+
     public readonly struct SkillCastTarget
     {
         public readonly AbilitySystemComponent Unit;
+        internal readonly AbilitySourceIdentity Identity;
+        /// <summary>Optional immutable project command, shared by all branches of this cast.</summary>
+        public readonly object Input;
         public readonly Transform Aim;
         public readonly Vector3? Point;
         public readonly Vector3? Direction;
 
         public SkillCastTarget(AbilitySystemComponent unit, Transform aim = null, Vector3? point = null, Vector3? direction = null)
         {
-            Unit = unit; Aim = aim; Point = point; Direction = direction;
+            Unit = unit; Identity = unit?.SourceIdentity; Aim = aim; Point = point; Direction = direction; Input = null;
         }
 
+        private SkillCastTarget(in SkillCastTarget target, object input)
+        {
+            Unit = target.Unit; Identity = target.Identity; Aim = target.Aim;
+            Point = target.Point; Direction = target.Direction; Input = input;
+        }
+
+        public SkillCastTarget WithInput(object input) => new(this, input);
+        internal bool IsCurrent => Identity == null || Identity.Owner != null;
         public static SkillCastTarget Ground(Vector3 point) => new(null, point: point);
         public static SkillCastTarget Directional(Vector3 direction) => new(null, direction: direction);
     }

@@ -40,7 +40,7 @@ namespace ZFramework.GAS.Unity
             if (_timelines.TryGetValue(asset, out AnimationTask timeline) && timeline.Definition == def && timeline.CanReplay)
                 timeline.Replay(driver, execution);
             else
-                _timelines[asset] = timeline = new AnimationTask(def, driver, execution, (_, m) => MarkerReached?.Invoke(asset, m));
+                _timelines[asset] = timeline = CreateTimeline(asset, def, driver, execution);
 
             if (driver != null)
             {
@@ -49,6 +49,11 @@ namespace ZFramework.GAS.Unity
             }
             execution.Ability.Owner.StartTask(execution.Ability, timeline);
         }
+
+        // The marker closure belongs to the cached timeline. Do not create its closure frame on replay.
+        private AnimationTask CreateTimeline(GameplayAbilityAsset asset, SkillAnimationDefinition def,
+            IAnimationDriver driver, SkillExecutionContext execution)
+            => new(def, driver, execution, (_, marker) => MarkerReached?.Invoke(asset, marker));
 
         private void OnRevoked(GameplayAbilityAsset asset)
         {

@@ -36,6 +36,7 @@ namespace ZFramework.GAS.Unity
             public readonly AbilitySourceIdentity Source;
             public readonly Stack<TargetQueryBuffer> Buffers = new();
             public TargetSearcher Searcher;
+            public object Input;
             public int Version, Users;
             public float TimeScale = 1f;
 
@@ -76,6 +77,7 @@ namespace ZFramework.GAS.Unity
         public AbilitySystemComponent Source => _state.Source.Owner;
         public AbilitySystemComponent Target => _branch.Target?.Owner;
         public EffectEvaluationContext Values { get; }
+        public object Input => _state.Input;
         public GameplayEvent? Event => _branch.Event;
         public SkillExecutionServices Services { get; }
         public string CurrentActionId { get; internal set; }
@@ -139,6 +141,9 @@ namespace ZFramework.GAS.Unity
             return scope;
         }
 
+        /// <summary>A point branch has no implicit occupant. Resolve one from the project world when needed.</summary>
+        public SkillExecutionContext WithPoint(Vector3 point) => Selected(null, null, point);
+
         public SkillExecutionContext WithEvent(GameplayEvent message)
         {
             var result = new SkillExecutionContext(this);
@@ -157,16 +162,17 @@ namespace ZFramework.GAS.Unity
 
         internal void Reset(SkillCastTarget target, SkillUnitServices services)
         {
-            _branch = new Branch { Target = target.Unit?.SourceIdentity };
+            _branch = new Branch { Target = target.Identity };
+            _state.Input = target.Input;
             _detached = false;
             _state.TimeScale = 1f;
             CurrentActionId = null; Status = "就绪";
 
             Services.CopyServicesFrom(services ?? EmptyServices);
-            Services.Target = target.Aim;
+            Services.Target = target.IsCurrent ? target.Aim : null;
             Services.ClearTargetPosition();
             if (target.Point.HasValue) Services.TargetPosition = target.Point.Value;
-            else if (target.Aim != null) Services.TargetPosition = target.Aim.position;
+            else if (Services.Target != null) Services.TargetPosition = Services.Target.position;
 
             Services.Execution = this;
             Services.Searcher ??= DefaultSearcher;

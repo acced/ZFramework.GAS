@@ -56,10 +56,11 @@ var runner = new SkillRunner(owner, new SkillUnitServices {
 });
 var spec = runner.Grant(skill, level: 1);
 
-// 施放前预检（UI 置灰 / AI 决策），不触发激活或副作用；支持方向技 SkillCastTarget.Directional。
-if (runner.CanCast(skill).Succeeded)
+// 施放前预检（UI 置灰 / AI 决策）。GAS 不激活、不扣费；项目校验与数值计算应只读。
+var target = new SkillCastTarget(targetAsc, targetTransform);
+if (runner.CanCastAt(skill, target).Succeeded)
 {
-    var check = runner.TryCast(skill, new SkillCastTarget(targetAsc, targetTransform));
+    var check = runner.TryCast(skill, target);
     if (!check.Succeeded)
         UnityEngine.Debug.Log(check.Message);
 }
@@ -76,6 +77,10 @@ runner.Revoke(skill);
 ```
 
 纯逻辑目标可使用 `new SkillCastTarget(targetAsc)`，指向技/双摇杆可使用 `SkillCastTarget.Directional(direction)`，并可省略物理 Searcher、Transform 和 Scene。`GameplayAttribute.PreBaseValueChange` 可在数值生效前完成 HP/能量上下限钳制；`GameplayEffectContainer` 提供 `RemoveStacks`、`ModifyRemainingTime` 与 `OnEffect*` / `ASC.OnAbility*` 生命周期事件，适配 ARPG、MOBA、回合制、卡牌与肉鸽等多种战斗规则。调用 `Clear()` 后，旧授权失效；再次使用前显式 `Grant`。
+
+没有选定目标时，`CanCast(skill)` 只询问角色能否开始施放。若技能需要两个格子、一组牌或其他复合输入，可用 `target.WithInput(不可变指令)` 传入，并通过 `services.Set<ISkillCastValidator>(规则)` 注册项目的只读校验器。`CanCastAt` 和 `TryCast` 都读取同一套校验规则；预览不会预留资源，正式施放以当时的状态为准。后续动作通过 `context.Input` 读取同一份输入。
+
+单位列表用 `SelectTargetsAction`；包括空地的路径用 `SelectPointsAction`。后者从 `ISkillPointSource.GetPoints` 取得世界坐标，保留原顺序和重复位置，逐点运行子动作。项目决定每次读取当前占位还是使用指令锁定的单位，以及如何结算碰撞、击杀和护盾。用法、性能和验证边界见[技能执行层验证记录](Docs~/SkillExecutionVerification.md)。
 
 ### 参数先解析，施放时复用
 

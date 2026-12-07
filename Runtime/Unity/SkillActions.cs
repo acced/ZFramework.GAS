@@ -1,4 +1,5 @@
 using System;
+using System.Buffers;
 using System.Collections.Generic;
 using System.ComponentModel;
 using GameplayTags;
@@ -264,6 +265,41 @@ namespace ZFramework.GAS.Unity
                 using var hits = ctx.QueryTargets(query, saturatedMessage: "事件目标查询缓冲已满，请收窄范围或碰撞层。");
                 for (int i = 0; i < hits.Count && ctx.CanContinue; i++)
                     if (hits.IsCurrent(i)) hits.Units[i].Events.Send(in msg);
+            });
+        }
+    }
+
+    /// <summary>Return ordered world points. The provider may reuse its memory on the next call.</summary>
+    public interface ISkillPointSource
+    {
+        ReadOnlyMemory<Vector3> GetPoints(string key, SkillExecutionContext cast);
+    }
+
+    [Serializable, DisplayName("遍历项目位置")]
+    public sealed class SelectPointsAction : SkillAction
+    {
+        [FlowField("位置来源")] public string sourceKey;
+        [SerializeReference, FlowBranch("每个位置")] public SkillAction[] actions = Array.Empty<SkillAction>();
+
+        public override SkillActionDefinition Build(SkillActionBuildContext builder)
+        {
+            string key = sourceKey;
+            if (string.IsNullOrWhiteSpace(key)) throw new InvalidOperationException("请填写项目位置来源键。");
+            var branch = builder.Build(actions);
+            return Define("遍历项目位置", ctx =>
+            {
+                var source = ctx.Services.Get<ISkillPointSource>() ?? throw new InvalidOperationException("没有接入项目位置来源：" + key);
+                var points = source.GetPoints(key, ctx);
+                if (points.IsEmpty) return;
+                // A child can move an occupant, change the map, or query the same provider recursively.
+                var snapshot = ArrayPool<Vector3>.Shared.Rent(points.Length);
+                try
+                {
+                    points.Span.CopyTo(snapshot);
+                    for (int i = 0; i < points.Length && ctx.CanContinue; i++)
+                        ctx.WithPoint(snapshot[i]).Execute(branch);
+                }
+                finally { ArrayPool<Vector3>.Shared.Return(snapshot); }
             });
         }
     }

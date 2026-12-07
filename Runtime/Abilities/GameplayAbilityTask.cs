@@ -5,7 +5,9 @@ namespace ZFramework.GAS
     {
         public GameplayAbilitySpec Ability { get; private set; }
         public int ActivationVersion { get; private set; }
-        internal long RunVersion { get; private set; }
+        internal GameplayTaskHost Host;
+        internal int Slot;
+        private bool _abilityOwned;
         public bool IsActive { get; private set; }
         public bool WasCancelled { get; private set; }
         public virtual string DiagnosticId => null;
@@ -17,7 +19,9 @@ namespace ZFramework.GAS
 
         internal void Begin(GameplayAbilitySpec ability, int activationVersion)
         {
-            Ability = ability; RunVersion++; ActivationVersion = activationVersion;
+            Ability = ability; ActivationVersion = activationVersion;
+            _abilityOwned = Host.OwnsAbilityTasks;
+            if (_abilityOwned) ability.ActiveOwnedTasks++;
             IsActive = true; WasCancelled = false;
             OnBegin();
         }
@@ -27,7 +31,9 @@ namespace ZFramework.GAS
 
         private void Finish(bool cancelled)
         {
-            IsActive = false; WasCancelled = cancelled; OnEnd(cancelled);
+            IsActive = false; WasCancelled = cancelled;
+            if (_abilityOwned && ActivationVersion == Ability.ActivationVersion) Ability.ActiveOwnedTasks--;
+            OnEnd(cancelled);
         }
     }
 }

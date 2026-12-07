@@ -35,11 +35,9 @@ namespace ZFramework.GAS.Unity
         {
             if (unit == null) return;
             int count = _buffer.Count;
-            if (count == _limit && distance >= _buffer.Distances[_limit - 1])
-            {
-                if (_limit == _buffer.Units.Length) _buffer.Saturated = true;
-                return;
-            }
+            // An authored top-K can discard distant candidates early. A physical capacity limit
+            // must first distinguish an actual overflow from a duplicate or rejected candidate.
+            if (count == _limit && _limit < _buffer.Units.Length && distance >= _buffer.Distances[_limit - 1]) return;
             int generation = unit.Generation;
             if (!_cast.Allows(_query, unit) || unit.Generation != generation) return;
 
@@ -50,8 +48,12 @@ namespace ZFramework.GAS.Unity
                 return;
             }
 
+            if (count == _limit)
+            {
+                if (_limit == _buffer.Units.Length) _buffer.Saturated = true;
+                if (_limit == 0 || distance >= _buffer.Distances[_limit - 1]) return;
+            }
             int index = count < _limit ? _buffer.Count++ : _limit - 1;
-            if (count == _limit && _limit == _buffer.Units.Length) _buffer.Saturated = true;
             BubbleUp(index, unit, aim, point, distance, generation);
         }
 

@@ -64,6 +64,9 @@ namespace ZFramework.GAS
         internal GameplayEffectDefinition CommittedCooldown;
         internal EffectEvaluationContext PreparedDefaultContext;
         internal int OwnedTagCount;
+        internal int ActiveOwnedTasks;
+        internal int RegisteredTasks;
+        internal GameplayAbilityTask FirstRegisteredTask;
         internal bool Committing;
 
         internal EffectEvaluationContext DefaultContext

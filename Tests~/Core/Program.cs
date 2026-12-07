@@ -9,8 +9,9 @@ using ZFramework.GAS.Unity;
 
 internal static class Program
 {
-    private static void Main()
+    private static void Main(string[] args)
     {
+        if (Array.IndexOf(args, "--bench-tasks") >= 0) { TaskHostBenchmark.Run(); return; }
         GameplayTagManager.Initialize(
             new GameplayTagRegistration("Ability.Attack.Melee"), new GameplayTagRegistration("Ability.AttackSpeed"),
             new GameplayTagRegistration("Buff.Rage"), new GameplayTagRegistration("Cooldown.Attack"),
@@ -38,6 +39,7 @@ internal static class Program
         SkillExecutionTests.Run();
         ArchitectureRegressionTests.Run();
         RefactorRegressionTests.Run();
+        ExecutionProperties.Run();
         HotPath();
     }
 

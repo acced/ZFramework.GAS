@@ -51,6 +51,29 @@ namespace ZFramework.GAS.Editor.Tests
             return new SkillExecutionContext(null, ability, default, new EffectEvaluationContext(1), null);
         }
         [Test]
+        public void LoopWindowsAndMarkerCountsMatchAnIntegerClock()
+        {
+            for (int seed = 0; seed < 64; seed++)
+            {
+                var rng = new System.Random(seed); var owner = new AbilitySystemComponent(); var execution = Activate(owner);
+                var definition = new SkillAnimationDefinition(null, 1, loop: true, markers: new[] { new AnimationMarker(.5f) },
+                    tagWindows: new[] { new AnimationTagWindow(.25f, -1, new GameplayTagSet(_window)) });
+                int markers = 0, quarters = 0;
+                var task = new AnimationTask(definition, null, execution, (_, __) => markers++);
+                owner.StartTask(execution.Ability, task);
+                for (int step = 0; step < 16; step++)
+                {
+                    int scale = rng.Next(1, 4), dt = rng.Next(1, 9); task.TimeScale = scale;
+                    quarters += dt * scale; owner.Tick(dt / 4f);
+                    Assert.AreEqual((quarters + 2) / 4, markers, $"seed={seed}, step={step}");
+                    Assert.AreEqual(quarters % 4 >= 1 ? 1 : 0, owner.OwnedTags.GetExplicitTagCount(_window));
+                }
+                owner.EndAbility(execution.Ability);
+                Assert.AreEqual(0, owner.OwnedTags.GetExplicitTagCount(_window));
+            }
+        }
+
+        [Test]
         public void LargeTickObservesWindowStateAtEachMarker()
         {
             var owner = new AbilitySystemComponent(); var execution = Activate(owner); var observed = new List<bool>();

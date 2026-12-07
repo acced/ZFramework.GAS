@@ -9,7 +9,7 @@ namespace ZFramework.GAS
     public sealed class AbilitySystemComponent
     {
         private readonly List<GameplayAbilitySpec> _abilities = new();
-        private readonly GameplayTaskHost _tasks = new();
+        private readonly GameplayTaskHost _tasks = new(ownsAbilityTasks: true);
         private bool _clearing, _ticking;
 
         public AttributeSet Attributes { get; }
@@ -184,6 +184,7 @@ namespace ZFramework.GAS
             if (!spec.IsGranted) return false;
             spec.EvaluationContext = context;
             spec.ActivationVersion++;
+            spec.ActiveOwnedTasks = 0;
             spec.IsActive = true;
             spec.IsCommitted = false;
             GameplayTagSet tags = spec.Definition.ActivationOwnedTags;

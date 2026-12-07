@@ -12,6 +12,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="Runtime/**/*.cs" Exclude="Runtime/Unity/**/*.cs" />
+    <InternalsVisibleTo Include="ZFramework.GAS.Core.Tests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../ZFramework.GameplayTags/GameplayTags.Runtime.csproj" />
