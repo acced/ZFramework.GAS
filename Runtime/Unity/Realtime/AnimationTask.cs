@@ -7,21 +7,11 @@ namespace ZFramework.GAS.Unity
     /// <summary>按时间轴推进技能动画：统一边界序同步驱动、执行动作、派发 Cue/标签与扩展轨道。</summary>
     public sealed class AnimationTask : GameplayAbilityTask
     {
-        private const int KindTagOpen = 0, KindCueOpen = 1, KindTrackEnter = 2, KindMarker = 3, KindTrackExit = 4, KindTagClose = 5, KindCueClose = 6;
-
-        private readonly struct Boundary
-        {
-            public readonly float Time;
-            public readonly int Kind, Index;
-            public Boundary(float time, int kind, int index) { Time = time; Kind = kind; Index = index; }
-        }
-
         private readonly SkillAnimationDefinition _definition;
         private readonly Action<AnimationTask, AnimationMarker> _onMarker;
         private readonly bool[] _regionOpen, _trackOpen, _trackSampled;
         private readonly int[] _windowTagsAdded;
         private readonly IRuntimeTrackHandler[] _trackHandlers;
-        private readonly Boundary[] _boundaries;
 
         private IAnimationDriver _driver;
         private SkillExecutionContext _execution, _handlerContext;
@@ -38,7 +28,6 @@ namespace ZFramework.GAS.Unity
         public SkillAnimationDefinition Definition => _definition;
         public float NormalizedTime => _cycleTime / Duration;
         public override string DiagnosticId => _definition.Clip != null ? _definition.Clip.name : "Timeline";
-
         public float TimeScale { get => _timeScale; set => _timeScale = value; }
 
         public AnimationTask(SkillAnimationDefinition definition, IAnimationDriver driver,
@@ -47,43 +36,12 @@ namespace ZFramework.GAS.Unity
             _definition = definition ?? throw new ArgumentNullException(nameof(definition));
             _onMarker = onMarker;
 
-            int cues = definition.CueRegions.Length, tags = definition.TagWindows.Length;
-            int tracks = definition.RuntimeTracks.Count, markers = definition.Markers.Length;
+            int cues = definition.CueRegions.Length, tags = definition.TagWindows.Length, tracks = definition.RuntimeTracks.Count;
             _regionOpen = cues > 0 ? new bool[cues] : Array.Empty<bool>();
             _windowTagsAdded = tags > 0 ? new int[tags] : Array.Empty<int>();
             _trackHandlers = tracks > 0 ? new IRuntimeTrackHandler[tracks] : Array.Empty<IRuntimeTrackHandler>();
             _trackOpen = tracks > 0 ? new bool[tracks] : Array.Empty<bool>();
             _trackSampled = tracks > 0 ? new bool[tracks] : Array.Empty<bool>();
-
-            int total = markers + (cues + tags + tracks) * 2;
-            _boundaries = total > 0 ? new Boundary[total] : Array.Empty<Boundary>();
-            int b = 0;
-            for (int i = 0; i < tags; i++)
-            {
-                AnimationTagWindow w = definition.TagWindows[i];
-                _boundaries[b++] = new Boundary(w.Start, KindTagOpen, i);
-                _boundaries[b++] = new Boundary(w.End < 0f ? definition.Duration : w.End, KindTagClose, i);
-            }
-            for (int i = 0; i < cues; i++)
-            {
-                AnimationCueRegion r = definition.CueRegions[i];
-                _boundaries[b++] = new Boundary(r.Start, KindCueOpen, i);
-                _boundaries[b++] = new Boundary(r.End < 0f ? definition.Duration : r.End, KindCueClose, i);
-            }
-            for (int i = 0; i < tracks; i++)
-            {
-                RuntimeTrackDefinition t = definition.RuntimeTracks[i];
-                _boundaries[b++] = new Boundary(t.Start, KindTrackEnter, i);
-                _boundaries[b++] = new Boundary(t.End, KindTrackExit, i);
-            }
-            for (int i = 0; i < markers; i++) _boundaries[b++] = new Boundary(definition.Markers[i].Time, KindMarker, i);
-
-            Array.Sort(_boundaries, static (a, c) =>
-            {
-                int o = a.Time.CompareTo(c.Time);
-                if (o == 0) o = a.Kind.CompareTo(c.Kind);
-                return o == 0 ? a.Index.CompareTo(c.Index) : o;
-            });
 
             Replay(driver, execution);
         }
@@ -118,7 +76,7 @@ namespace ZFramework.GAS.Unity
         protected override void OnTick(float deltaTime)
         {
             float scale = _execution.TimeScale * _timeScale;
-            if (scale <= 0f) return;
+            if (!(scale > 0f) || !float.IsFinite(scale)) return;
             int version = _playVersion;
             _cycleTime += deltaTime > 0f ? deltaTime * scale : 0f;
 
@@ -168,14 +126,14 @@ namespace ZFramework.GAS.Unity
 
         private bool ProcessBoundaries(float head, int version)
         {
+            TimelineBoundary[] boundaries = _definition.Boundaries;
             float lastAdvanced = -1f;
-            while (_nextBoundary < _boundaries.Length && _boundaries[_nextBoundary].Time <= head)
+            while (_nextBoundary < boundaries.Length && boundaries[_nextBoundary].Time <= head)
             {
-                Boundary b = _boundaries[_nextBoundary++];
+                TimelineBoundary b = boundaries[_nextBoundary++];
                 switch (b.Kind)
                 {
-                    case KindTagOpen:
-                    {
+                    case TimelineBoundary.TagOpen:
                         GameplayTagSet tags = _definition.TagWindows[b.Index].Tags;
                         for (int i = _windowTagsAdded[b.Index]; i < tags.Count; i++)
                         {
@@ -184,11 +142,10 @@ namespace ZFramework.GAS.Unity
                             if (!Alive(version)) return false;
                         }
                         break;
-                    }
-                    case KindCueOpen:
+                    case TimelineBoundary.CueOpen:
                         if (!_regionOpen[b.Index]) { _regionOpen[b.Index] = true; DispatchCue(_definition.CueRegions[b.Index].CueTag, GameplayCueEvent.OnActive); }
                         break;
-                    case KindTrackEnter:
+                    case TimelineBoundary.TrackEnter:
                         if (!_trackOpen[b.Index])
                         {
                             AdvanceDriverAt(b.Time, ref lastAdvanced);
@@ -197,22 +154,20 @@ namespace ZFramework.GAS.Unity
                             _trackHandlers[b.Index].Enter();
                         }
                         break;
-                    case KindMarker:
-                    {
+                    case TimelineBoundary.Marker:
                         AdvanceDriverAt(b.Time, ref lastAdvanced);
                         if (!Alive(version)) return false;
                         AnimationMarker marker = _definition.Markers[b.Index];
                         SkillActionDebug.Point(_execution, marker.Id, marker.Key ?? "标记");
                         if (!Alive(version)) return false;
-                        if (marker.Actions != null && marker.Actions.Count > 0)
+                        if (marker.Actions is { Count: > 0 })
                         {
                             _execution.Execute(marker.Actions);
                             if (!Alive(version)) return false;
                         }
                         _onMarker?.Invoke(this, marker);
                         break;
-                    }
-                    case KindTrackExit:
+                    case TimelineBoundary.TrackExit:
                         if (_trackOpen[b.Index])
                         {
                             RuntimeTrackDefinition track = _definition.RuntimeTracks[b.Index];
@@ -228,14 +183,14 @@ namespace ZFramework.GAS.Unity
                             _trackHandlers[b.Index].Exit();
                         }
                         break;
-                    case KindTagClose:
+                    case TimelineBoundary.TagClose:
                         while (_windowTagsAdded[b.Index] > 0)
                         {
                             Ability.Owner.OwnedTags.RemoveTag(_definition.TagWindows[b.Index].Tags[--_windowTagsAdded[b.Index]]);
                             if (!Alive(version)) return false;
                         }
                         break;
-                    case KindCueClose:
+                    case TimelineBoundary.CueClose:
                         if (_regionOpen[b.Index]) { _regionOpen[b.Index] = false; DispatchCue(_definition.CueRegions[b.Index].CueTag, GameplayCueEvent.Removed); }
                         break;
                 }

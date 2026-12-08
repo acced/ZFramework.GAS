@@ -120,16 +120,16 @@ namespace ZFramework.GAS.Editor
             for (int i = 0; i < owner.GrantedAbilityCount; i++) abilities.Add(new Ability(owner.GetGrantedAbility(i), i));
             Abilities = abilities.AsReadOnly();
             var tasks = new List<PresentationTask>();
-            if (SkillEditorExtensions.Timeline is { } editor)
-                for (int i = 0; i < owner.ActiveTaskCount; i++)
-                {
-                    var task = owner.GetActiveTask(i);
-                    if (task.IsActive && editor.Capture(task) is { } captured) tasks.Add(captured);
-                }
-            Tasks = tasks.AsReadOnly();
             var actions = new List<ActionState>();
+            var editor = SkillEditorExtensions.Timeline;
             for (int i = 0; i < owner.ActiveTaskCount; i++)
-                if (owner.GetActiveTask(i) is ISkillTaskState state && owner.GetActiveTask(i).IsActive) actions.Add(new ActionState(state));
+            {
+                var task = owner.GetActiveTask(i);
+                if (!task.IsActive) continue;
+                if (editor != null && editor.Capture(task) is { } captured) tasks.Add(captured);
+                if (task is ISkillTaskState state) actions.Add(new ActionState(state));
+            }
+            Tasks = tasks.AsReadOnly();
             Actions = actions.AsReadOnly();
             var tags = new List<Tag>();
             var oldTags = new Dictionary<GameplayTag, Tag>();

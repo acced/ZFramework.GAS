@@ -89,17 +89,14 @@ namespace ZFramework.GAS.Editor
         public static List<string> FindReferences(Object target, string excludePath = null)
         {
             var found = new List<string>();
-            foreach(var asset in ReferenceOwners()){
-                string path=AssetDatabase.GetAssetPath(asset);
-                if(path==excludePath)continue;
+            string targetPath = target != null ? AssetDatabase.GetAssetPath(target) : null;
+            foreach (string path in SkillReferenceGuard.Files())
+            {
+                if (path == excludePath || (!string.IsNullOrEmpty(targetPath) && path != targetPath && !AssetDatabase.GetDependencies(path, recursive: false).Contains(targetPath))) continue;
+                foreach (var asset in AssetDatabase.LoadAllAssetsAtPath(path).OfType<ScriptableObject>())
                     if (asset != target && AssetReferences.Children(asset).Contains(target)) found.Add(path + " / " + asset.name);
             }
             return found;
-        }
-        internal static IEnumerable<ScriptableObject> ReferenceOwners()
-        {
-            foreach(string path in SkillReferenceGuard.Files())foreach(var asset in AssetDatabase.LoadAllAssetsAtPath(path))
-                if(asset is ScriptableObject so)yield return so;
         }
         public static void DeleteNode(SkillDocument doc, ScriptableObject asset)
         {

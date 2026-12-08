@@ -63,13 +63,18 @@ namespace ZFramework.GAS.Editor
             if (_clients==0 || (owner!=null && Of(owner)!=null)) return;
             _unit?.Dispose(); _unit=owner==null?null:new Unit(owner);
         }
-        private static void Add(AbilitySystemComponent owner, SkillTrace entry) => Of(owner)?.Add(entry);
+        private static readonly GasDebugHooks.EffectHook
+            OnApplied = (u, d, _, n) => Effect(u, d, "施加", n),
+            OnRemoved = (u, d, _, n) => Effect(u, d, "移除", n),
+            OnRefreshed = (u, d, _, n) => Effect(u, d, "刷新", n),
+            OnStacked = (u, d, _, n) => Effect(u, d, "叠层", n),
+            OnPeriod = (u, d, _, n) => Effect(u, d, "周期", n);
         public static void Acquire()
         {
             if(_clients++!=0) return;
             SkillActionDebug.Boundary+=Begin; SkillActionDebug.ActionFinished+=End;
             SkillActionDebug.BranchSelected+=Branch; SkillActionDebug.PointReached+=Point;
-            GasDebugHooks.Applied+=Applied; GasDebugHooks.Removed+=Removed; GasDebugHooks.Refreshed+=Refreshed; GasDebugHooks.Stacked+=Stack; GasDebugHooks.PeriodExecuted+=Period;
+            GasDebugHooks.Applied+=OnApplied; GasDebugHooks.Removed+=OnRemoved; GasDebugHooks.Refreshed+=OnRefreshed; GasDebugHooks.Stacked+=OnStacked; GasDebugHooks.PeriodExecuted+=OnPeriod;
             GasDebugHooks.Cue+=Cue;
         }
         public static void Release()
@@ -77,28 +82,23 @@ namespace ZFramework.GAS.Editor
             if (_clients <= 0 || --_clients != 0) return;
             SkillActionDebug.Boundary-=Begin; SkillActionDebug.ActionFinished-=End;
             SkillActionDebug.BranchSelected-=Branch; SkillActionDebug.PointReached-=Point;
-            GasDebugHooks.Applied-=Applied; GasDebugHooks.Removed-=Removed; GasDebugHooks.Refreshed-=Refreshed; GasDebugHooks.Stacked-=Stack; GasDebugHooks.PeriodExecuted-=Period;
+            GasDebugHooks.Applied-=OnApplied; GasDebugHooks.Removed-=OnRemoved; GasDebugHooks.Refreshed-=OnRefreshed; GasDebugHooks.Stacked-=OnStacked; GasDebugHooks.PeriodExecuted-=OnPeriod;
             GasDebugHooks.Cue-=Cue; Clear();
         }
         internal static void Clear(){_unit?.Dispose();_unit=null;Actions.Clear();}
         private static void Begin(SkillExecutionContext c,SkillActionDefinition a)
-        {Actions.Push((c,a.Id));if(Of(c.Source)!=null)Add(c.Source,new SkillTrace(TraceKind.动作开始,a.Label,c.Asset,a.Id,c.Version));}
-        private static void Branch(SkillExecutionContext c,string id,bool taken){if(Of(c.Source)!=null)Add(c.Source,new SkillTrace(TraceKind.条件分支,taken?"满足":"不满足",c.Asset,id,c.Version));}
+        {Actions.Push((c,a.Id));Of(c.Source)?.Add(new SkillTrace(TraceKind.动作开始,a.Label,c.Asset,a.Id,c.Version));}
+        private static void Branch(SkillExecutionContext c,string id,bool taken)=>Of(c.Source)?.Add(new SkillTrace(TraceKind.条件分支,taken?"满足":"不满足",c.Asset,id,c.Version));
         private static void Point(SkillExecutionContext c,string id,string label)
-        {if(c!=null && Of(c.Source)!=null)Add(c.Source,new SkillTrace(TraceKind.标记,label,c.Asset,id,c.Version));}
+        {if(c!=null)Of(c.Source)?.Add(new SkillTrace(TraceKind.标记,label,c.Asset,id,c.Version));}
         private static void End(SkillExecutionContext c,SkillActionDefinition a,Exception e)
-        {if(Actions.Count>0)Actions.Pop();if(Of(c.Source)!=null)Add(c.Source,new SkillTrace(e==null?TraceKind.动作结束:TraceKind.失败,e?.Message??a.Label,c.Asset,a.Id,c.Version));}
-        private static void Cue(GameplayCueParameters e){ if(Of(e.Target as AbilitySystemComponent)!=null) _unit.History.Add(Scoped(TraceKind.Cue,e.CueTag.Name+" "+e.Event)); }
+        {if(Actions.Count>0)Actions.Pop();Of(c.Source)?.Add(new SkillTrace(e==null?TraceKind.动作结束:TraceKind.失败,e?.Message??a.Label,c.Asset,a.Id,c.Version));}
+        private static void Cue(GameplayCueParameters e)=>Of(e.Target as AbilitySystemComponent)?.Add(Scoped(TraceKind.Cue,e.CueTag.Name+" "+e.Event));
         private static void Effect(AbilitySystemComponent u,GameplayEffectDefinition d,string what,int n)
         {
-            if(Of(u)==null)return;
+            var history=Of(u); if(history==null)return;
             var asset=DefinitionSource.Of(d);
-            _unit.History.Add(Scoped(TraceKind.效果,what+" · "+(asset!=null?asset.name:"效果")+" ×"+n));
+            history.Add(Scoped(TraceKind.效果,what+" · "+(asset!=null?asset.name:"效果")+" ×"+n));
         }
-        private static void Refreshed(AbilitySystemComponent u,GameplayEffectDefinition d,object s,int n)=>Effect(u,d,"刷新",n);
-        private static void Applied(AbilitySystemComponent u,GameplayEffectDefinition d,object s,int n)=>Effect(u,d,"施加",n);
-        private static void Removed(AbilitySystemComponent u,GameplayEffectDefinition d,object s,int n)=>Effect(u,d,"移除",n);
-        private static void Stack(AbilitySystemComponent u,GameplayEffectDefinition d,object s,int n)=>Effect(u,d,"叠层",n);
-        private static void Period(AbilitySystemComponent u,GameplayEffectDefinition d,object s,int n)=>Effect(u,d,"周期",n);
     }
 }

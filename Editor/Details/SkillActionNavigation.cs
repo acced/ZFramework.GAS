@@ -13,20 +13,28 @@ namespace ZFramework.GAS.Editor
                 document.OpenFlow();
         }
 
+        internal static string FindActionPath(SerializedObject so, string actionId)
+        {
+            if (string.IsNullOrEmpty(actionId)) return null;
+            var property = so.GetIterator();
+            while (property.Next(true))
+                if (property.name == "id" && property.propertyType == SerializedPropertyType.String && property.stringValue == actionId)
+                {
+                    int dot = property.propertyPath.LastIndexOf('.');
+                    return dot > 0 ? property.propertyPath.Substring(0, dot) : "";
+                }
+            return null;
+        }
+
         public static bool Select(SkillDocument document, string actionId)
         {
             if (string.IsNullOrEmpty(actionId)) return false;
             foreach (var asset in document.Assets)
-            {
-                var property = document.Serialized(asset).GetIterator();
-                while (property.Next(true))
-                    if (property.name == "id" && property.propertyType == SerializedPropertyType.String && property.stringValue == actionId)
-                    {
-                        string path = property.propertyPath;
-                        document.Selection.Select(asset, "@field", path.Substring(0, path.LastIndexOf('.')));
-                        return true;
-                    }
-            }
+                if (FindActionPath(document.Serialized(asset), actionId) is { } path)
+                {
+                    document.Selection.Select(asset, "@field", path);
+                    return true;
+                }
             return false;
         }
     }

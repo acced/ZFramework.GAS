@@ -11,16 +11,13 @@ namespace ZFramework.GAS.Editor
         public string Id => "GAS_ACTION";
         public void Validate(ValidationContext context, ScriptableObject asset, List<Issue> issues)
         {
+            var serialized = context.Document.Serialized(asset);
             void Check(string id, Action build)
             {
                 try { build(); }
                 catch (Exception error)
                 {
-                    string path = "", actionId = (error as SkillActionException)?.ActionId;
-                    using var so = new SerializedObject(asset); var p = so.GetIterator();
-                    while (!string.IsNullOrEmpty(actionId) && p.Next(true))
-                        if (p.name == "id" && p.propertyType == SerializedPropertyType.String && p.stringValue == actionId)
-                        { int dotIndex = p.propertyPath.LastIndexOf('.'); path = dotIndex > 0 ? p.propertyPath.Substring(0, dotIndex) : ""; break; }
+                    string path = SkillActionNavigation.FindActionPath(serialized, (error as SkillActionException)?.ActionId) ?? "";
                     context.Add(issues, id, asset, path, error.Message, track: path.Length > 0 ? "@field" : null, elementId: path);
                 }
             }
@@ -35,8 +32,7 @@ namespace ZFramework.GAS.Editor
                 SkillEditorExtensions.Timeline.BuildDefinition(asset);
                 if (context.Document.Root == null) return;
                 var builder = new SkillActionBuildContext(context.Document.Root, new HashSet<string>());
-                using var timeline = new SerializedObject(asset);
-                foreach (var entry in SkillEditorExtensions.Entries(timeline))
+                foreach (var entry in SkillEditorExtensions.Entries(serialized))
                 {
                     var actions = new SkillAction[entry.Actions.arraySize];
                     for (int i = 0; i < actions.Length; i++) actions[i] = entry.Actions.GetArrayElementAtIndex(i).managedReferenceValue as SkillAction;
@@ -46,8 +42,8 @@ namespace ZFramework.GAS.Editor
             // Reusable presentation assets acquire their parameter scope at the ability use site.
             if (asset is not GameplayAbilityAsset && context.Document.Root == null) return;
             var known = new Dictionary<string, SkillParameter>();
-            foreach (var p in SkillNumberDrawer.Parameters(context.Document.Root)) if (p != null) known[p.Id] = p;
-            using var serialized = new SerializedObject(asset); var field = serialized.GetIterator();
+            foreach (var p in SkillNumberDrawer.Parameters(context.Document.Root ?? asset)) if (p != null) known[p.Id] = p;
+            var field = serialized.GetIterator();
             while (field.Next(true))
             {
                 // Resolve every effect reference at its use site (cost, cooldown or action). The ability supplies the parameter scope.

@@ -27,7 +27,7 @@ namespace ZFramework.GAS.Unity
         public override SkillActionDefinition Build(SkillActionBuildContext builder)
         {
             builder.RequireAbilityTask(Id);
-            builder.Number(timeout, float.Epsilon);
+            builder.Number(timeout, kind == SkillWaitKind.Delay ? float.Epsilon : 0f);
             SkillWaitKind wait = kind;
             SkillNumber duration = timeout;
             GameplayTag tag = eventTag.Resolve();
@@ -49,6 +49,7 @@ namespace ZFramework.GAS.Unity
         private readonly SkillActionDefinition[] _success, _timeout, _cancel;
         private readonly Action<GameplayEvent> _onEvent;
         private readonly Action<AbilitySystemComponent, Transform> _onTarget;
+        private readonly bool _hasTimeout;
         private float _remaining;
         private GameplayEventChannel _events;
         private IDisposable _request;
@@ -61,7 +62,8 @@ namespace ZFramework.GAS.Unity
         public SkillWaitTask(SkillExecutionContext context, string id, SkillWaitKind kind, float timeout, GameplayTag tag,
             SkillActionDefinition[] success, SkillActionDefinition[] timedOut, SkillActionDefinition[] cancel) : base(context, id)
         {
-            _kind = kind; _remaining = timeout; _tag = tag; _success = success; _timeout = timedOut; _cancel = cancel;
+            _kind = kind; _hasTimeout = kind == SkillWaitKind.Delay || timeout > 0f; _remaining = timeout;
+            _tag = tag; _success = success; _timeout = timedOut; _cancel = cancel;
             _result = Execution;
             if (kind == SkillWaitKind.GameplayEvent) _onEvent = Receive;
             else if (kind == SkillWaitKind.Target) _onTarget = SelectTarget;
@@ -95,8 +97,8 @@ namespace ZFramework.GAS.Unity
 
         protected override void Tick(float deltaTime)
         {
-            _remaining -= deltaTime;
-            if (_remaining > 0f && !_ready) return;
+            if (_hasTimeout) _remaining -= deltaTime;
+            if (!_ready && (!_hasTimeout || _remaining > 0f)) return;
             SkillActionDefinition[] next = _ready || _kind == SkillWaitKind.Delay ? _success : _timeout;
             _result.RefreshAsyncTargets();
             Complete();

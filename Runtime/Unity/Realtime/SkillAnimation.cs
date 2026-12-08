@@ -25,11 +25,20 @@ namespace ZFramework.GAS.Unity
         public AnimationCueRegion(float start, float end, GameplayTag cueTag) { Start = start; End = end; CueTag = cueTag; }
     }
 
+    internal readonly struct TimelineBoundary
+    {
+        public const int TagOpen = 0, CueOpen = 1, TrackEnter = 2, Marker = 3, TrackExit = 4, TagClose = 5, CueClose = 6;
+        public readonly float Time;
+        public readonly int Kind, Index;
+        public TimelineBoundary(float time, int kind, int index) { Time = time; Kind = kind; Index = index; }
+    }
+
     public sealed class SkillAnimationDefinition
     {
         private readonly AnimationMarker[] _markers;
         private readonly AnimationCueRegion[] _cues;
         private readonly AnimationTagWindow[] _tags;
+        internal readonly TimelineBoundary[] Boundaries;
 
         public Object Clip { get; }
         public float Duration { get; }
@@ -54,8 +63,36 @@ namespace ZFramework.GAS.Unity
             Array.Sort(_markers, static (a, b) => a.Time.CompareTo(b.Time));
             Array.Sort(_cues, static (a, b) => a.Start.CompareTo(b.Start));
             Array.Sort(_tags, static (a, b) => a.Start.CompareTo(b.Start));
-            RuntimeTracks = Array.AsReadOnly(runtimeTracks == null || runtimeTracks.Length == 0
-                ? Array.Empty<RuntimeTrackDefinition>() : (RuntimeTrackDefinition[])runtimeTracks.Clone());
+            var tracks = runtimeTracks == null || runtimeTracks.Length == 0
+                ? Array.Empty<RuntimeTrackDefinition>() : (RuntimeTrackDefinition[])runtimeTracks.Clone();
+            RuntimeTracks = Array.AsReadOnly(tracks);
+
+            int total = _markers.Length + (_cues.Length + _tags.Length + tracks.Length) * 2;
+            Boundaries = total > 0 ? new TimelineBoundary[total] : Array.Empty<TimelineBoundary>();
+            int b = 0;
+            for (int i = 0; i < _tags.Length; i++)
+            {
+                Boundaries[b++] = new TimelineBoundary(_tags[i].Start, TimelineBoundary.TagOpen, i);
+                Boundaries[b++] = new TimelineBoundary(_tags[i].End < 0f ? duration : _tags[i].End, TimelineBoundary.TagClose, i);
+            }
+            for (int i = 0; i < _cues.Length; i++)
+            {
+                Boundaries[b++] = new TimelineBoundary(_cues[i].Start, TimelineBoundary.CueOpen, i);
+                Boundaries[b++] = new TimelineBoundary(_cues[i].End < 0f ? duration : _cues[i].End, TimelineBoundary.CueClose, i);
+            }
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                Boundaries[b++] = new TimelineBoundary(tracks[i].Start, TimelineBoundary.TrackEnter, i);
+                Boundaries[b++] = new TimelineBoundary(tracks[i].End, TimelineBoundary.TrackExit, i);
+            }
+            for (int i = 0; i < _markers.Length; i++)
+                Boundaries[b++] = new TimelineBoundary(_markers[i].Time, TimelineBoundary.Marker, i);
+            Array.Sort(Boundaries, static (a, c) =>
+            {
+                int o = a.Time.CompareTo(c.Time);
+                if (o == 0) o = a.Kind.CompareTo(c.Kind);
+                return o == 0 ? a.Index.CompareTo(c.Index) : o;
+            });
         }
     }
 }

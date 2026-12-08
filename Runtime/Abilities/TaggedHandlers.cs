@@ -20,7 +20,9 @@ namespace ZFramework.GAS
             public override int GetHashCode() => (RuntimeHelpers.GetHashCode(Target) * 397) ^ TagIndex;
         }
 
-        private readonly Dictionary<Key, List<Entry>> _buckets = new();
+        private List<Entry>[] _globalBuckets = Array.Empty<List<Entry>>();
+        private int[] _targetedTagCounts = Array.Empty<int>();
+        private Dictionary<Key, List<Entry>> _targeted;
         private List<Key> _emptyKeys;
         private int _handlerCount, _globalCount, _dispatchDepth;
         private long _sequence;
@@ -34,18 +36,20 @@ namespace ZFramework.GAS
 
             int dispatched = 0;
             long snapshot = ++_sequence;
-            bool hasGlobal = _globalCount > 0, hasTargeted = target != null && _handlerCount > _globalCount;
+            List<Entry>[] globals = _globalCount > 0 ? _globalBuckets : null;
+            int[] targetedCounts = target != null && _handlerCount > _globalCount ? _targetedTagCounts : null;
             _dispatchDepth++;
             try
             {
                 ReadOnlySpan<GameplayTag> hierarchy = tag.HierarchyTags;
                 for (int h = 0; h < hierarchy.Length; h++)
                 {
-                    int tagIndex = hierarchy[h].RuntimeIndex;
-                    if (hasGlobal && _buckets.TryGetValue(new Key(null, tagIndex), out var global))
-                        dispatched += DispatchBucket(global, in parameters, snapshot);
-                    if (hasTargeted && _buckets.TryGetValue(new Key(target, tagIndex), out var targeted))
-                        dispatched += DispatchBucket(targeted, in parameters, snapshot);
+                    int idx = hierarchy[h].RuntimeIndex;
+                    if (globals != null && (uint)idx < (uint)globals.Length && globals[idx] is { Count: > 0 } g)
+                        dispatched += DispatchBucket(g, in parameters, snapshot);
+                    if (targetedCounts != null && (uint)idx < (uint)targetedCounts.Length && targetedCounts[idx] > 0 &&
+                        _targeted.TryGetValue(new Key(target, idx), out var t))
+                        dispatched += DispatchBucket(t, in parameters, snapshot);
                 }
             }
             finally
@@ -58,43 +62,75 @@ namespace ZFramework.GAS
         public void Clear()
         {
             _handlerCount = _globalCount = 0;
-            if (_dispatchDepth == 0) { _buckets.Clear(); _needsCompaction = false; return; }
-            foreach (var list in _buckets.Values)
-                for (int i = 0; i < list.Count; i++) list[i] = default;
+            if (_targetedTagCounts.Length > 0) Array.Clear(_targetedTagCounts, 0, _targetedTagCounts.Length);
+            if (_dispatchDepth == 0)
+            {
+                for (int i = 0; i < _globalBuckets.Length; i++) _globalBuckets[i]?.Clear();
+                _targeted?.Clear();
+                _needsCompaction = false;
+                return;
+            }
+            for (int i = 0; i < _globalBuckets.Length; i++) NullOut(_globalBuckets[i]);
+            if (_targeted != null) foreach (var list in _targeted.Values) NullOut(list);
             _needsCompaction = true;
         }
 
         public void Add(GameplayTag cueTag, object target, Action<T> handler)
         {
             if (handler == null) throw new ArgumentNullException(nameof(handler));
-            var key = new Key(target, cueTag.RuntimeIndex);
-            if (!_buckets.TryGetValue(key, out var list)) _buckets.Add(key, list = new List<Entry>(1));
+            int idx = cueTag.RuntimeIndex;
+            List<Entry> list;
+            if (target == null)
+            {
+                if (idx >= _globalBuckets.Length) Array.Resize(ref _globalBuckets, Math.Max(idx + 1, _globalBuckets.Length * 2));
+                list = _globalBuckets[idx] ??= new List<Entry>(1);
+                _globalCount++;
+            }
+            else
+            {
+                _targeted ??= new Dictionary<Key, List<Entry>>();
+                var key = new Key(target, idx);
+                if (!_targeted.TryGetValue(key, out list)) _targeted.Add(key, list = new List<Entry>(1));
+                if (idx >= _targetedTagCounts.Length) Array.Resize(ref _targetedTagCounts, Math.Max(idx + 1, _targetedTagCounts.Length * 2));
+                _targetedTagCounts[idx]++;
+            }
             list.Add(new Entry { Handler = handler, Version = _sequence });
             _handlerCount++;
-            if (target == null) _globalCount++;
         }
 
         public bool Remove(GameplayTag cueTag, object target, Action<T> handler)
         {
             if (handler == null) return false;
-            var key = new Key(target, cueTag.RuntimeIndex);
-            if (!_buckets.TryGetValue(key, out var list)) return false;
+            int idx = cueTag.RuntimeIndex;
+            List<Entry> list;
+            if (target == null)
+            {
+                if ((uint)idx >= (uint)_globalBuckets.Length || (list = _globalBuckets[idx]) == null) return false;
+            }
+            else if (_targeted == null || !_targeted.TryGetValue(new Key(target, idx), out list)) return false;
+
             for (int i = 0; i < list.Count; i++)
             {
                 if (list[i].Handler != handler) continue;
                 _handlerCount--;
-                if (target == null) _globalCount--;
+                if (target == null) _globalCount--; else _targetedTagCounts[idx]--;
                 if (_dispatchDepth > 0) { list[i] = default; _needsCompaction = true; }
-                else { list.RemoveAt(i); if (list.Count == 0) _buckets.Remove(key); }
+                else { list.RemoveAt(i); if (target != null && list.Count == 0) _targeted.Remove(new Key(target, idx)); }
                 return true;
             }
             return false;
         }
 
+        private static void NullOut(List<Entry> list)
+        {
+            if (list == null) return;
+            for (int i = 0; i < list.Count; i++) list[i] = default;
+        }
+
         private static int DispatchBucket(List<Entry> list, in T parameters, long snapshot)
         {
             int dispatched = 0, count = list.Count;
-            for (int i = 0; i < count && i < list.Count; i++)
+            for (int i = 0; i < count; i++)
             {
                 Entry e = list[i];
                 if (e.Handler == null || e.Version >= snapshot) continue;
@@ -107,15 +143,17 @@ namespace ZFramework.GAS
         private void Compact()
         {
             _needsCompaction = false;
+            for (int i = 0; i < _globalBuckets.Length; i++)
+                _globalBuckets[i]?.RemoveAll(static e => e.Handler == null);
+            if (_targeted == null) return;
             _emptyKeys?.Clear();
-            foreach (var pair in _buckets)
+            foreach (var pair in _targeted)
             {
-                List<Entry> list = pair.Value;
-                list.RemoveAll(static e => e.Handler == null);
-                if (list.Count == 0) (_emptyKeys ??= new List<Key>()).Add(pair.Key);
+                pair.Value.RemoveAll(static e => e.Handler == null);
+                if (pair.Value.Count == 0) (_emptyKeys ??= new List<Key>()).Add(pair.Key);
             }
             if (_emptyKeys == null) return;
-            for (int i = 0; i < _emptyKeys.Count; i++) _buckets.Remove(_emptyKeys[i]);
+            for (int i = 0; i < _emptyKeys.Count; i++) _targeted.Remove(_emptyKeys[i]);
             _emptyKeys.Clear();
         }
     }

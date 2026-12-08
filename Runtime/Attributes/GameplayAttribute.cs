@@ -30,8 +30,8 @@ namespace ZFramework.GAS
         }
 
         private List<ActiveModifier> _modifiers;
-        private float _baseValue;
-        private float _currentValue;
+        private float _baseValue, _currentValue;
+        private int _version;
 
         public AttributeId Id { get; }
         public Func<float, float> PreBaseValueChange { get; set; }
@@ -62,51 +62,66 @@ namespace ZFramework.GAS
                 if (_baseValue == value) return;
 
                 float prevBase = _baseValue;
-                if (_modifiers == null || _modifiers.Count == 0)
+                bool hasMods = _modifiers != null && _modifiers.Count > 0;
+                float nextCurrent = hasMods ? ComputeCurrentValue(value) : value;
+                _baseValue = value;
+                if (!hasMods)
                 {
-                    _baseValue = value;
                     float prevCurrent = _currentValue;
                     _currentValue = value;
+                    int v = ++_version;
                     OnBaseValueChanged?.Invoke(this, prevBase, value);
-                    if (prevCurrent != value) OnCurrentValueChanged?.Invoke(this, prevCurrent, value);
+                    if (_version == v && prevCurrent != value) OnCurrentValueChanged?.Invoke(this, prevCurrent, value);
                     return;
                 }
-
-                float nextCurrent = ComputeCurrentValue(value);
-                _baseValue = value;
+                int version = ++_version;
                 OnBaseValueChanged?.Invoke(this, prevBase, value);
-                CommitCurrentValue(nextCurrent);
+                if (_version == version) CommitCurrentValue(nextCurrent);
             }
         }
 
         public float CurrentValue => _currentValue;
 
-        internal void AddModifier(ModifierOperation operation, float magnitude, object source)
+        internal void AddModifier(ModifierOperation operation, float magnitude, object source, int stackCount = 1)
         {
             if (!float.IsFinite(magnitude))
                 throw new InvalidOperationException($"Attribute {Id} received a non-finite modifier magnitude ({magnitude}).");
             (_modifiers ??= new List<ActiveModifier>(2)).Add(new ActiveModifier
             {
-                Operation = operation, Magnitude = magnitude, Source = source, StackCount = 1
+                Operation = operation, Magnitude = magnitude, Source = source, StackCount = stackCount
             });
             float next;
             try { next = ComputeCurrentValue(_baseValue); }
             catch { _modifiers.RemoveAt(_modifiers.Count - 1); throw; }
+            _version++;
             CommitCurrentValue(next);
         }
 
         internal void RemoveModifiersFromSource(object source)
         {
             if (_modifiers == null || _modifiers.Count == 0) return;
-            bool removed = false;
-            for (int i = _modifiers.Count - 1; i >= 0; i--)
-                if (ReferenceEquals(_modifiers[i].Source, source)) { _modifiers.RemoveAt(i); removed = true; }
-            if (removed) CommitCurrentValue(ComputeCurrentValue(_baseValue));
+            int write = 0;
+            for (int i = 0; i < _modifiers.Count; i++)
+                if (!ReferenceEquals(_modifiers[i].Source, source))
+                {
+                    if (write != i) _modifiers[write] = _modifiers[i];
+                    write++;
+                }
+            if (write == _modifiers.Count) return;
+            _modifiers.RemoveRange(write, _modifiers.Count - write);
+            _version++;
+            CommitCurrentValue(ComputeCurrentValue(_baseValue));
+        }
+
+        internal void ValidateStackCount(object source, int stackCount)
+        {
+            if (_modifiers != null && _modifiers.Count > 0) ComputeCurrentValue(_baseValue, source, stackCount);
         }
 
         internal void SetSourceStackCount(object source, int stackCount)
         {
             if (_modifiers == null || _modifiers.Count == 0) return;
+            float next = ComputeCurrentValue(_baseValue, source, stackCount);
             bool changed = false;
             for (int i = 0; i < _modifiers.Count; i++)
             {
@@ -116,29 +131,50 @@ namespace ZFramework.GAS
                 _modifiers[i] = m;
                 changed = true;
             }
-            if (changed) CommitCurrentValue(ComputeCurrentValue(_baseValue));
+            if (!changed) return;
+            _version++;
+            CommitCurrentValue(next);
         }
 
-        private float ComputeCurrentValue(float baseValue)
+        internal bool TryPreviewCurrentValue(float baseValue, out float value, out float badValue, out bool hasOverride)
+            => TryComputeCurrentValue(baseValue, null, 0, out value, out badValue, out hasOverride);
+
+        private float ComputeCurrentValue(float baseValue, object stackSource = null, int stackOverride = 0)
         {
-            if (_modifiers == null || _modifiers.Count == 0) return baseValue;
+            if (!TryComputeCurrentValue(baseValue, stackSource, stackOverride, out float value, out float bad, out _))
+                throw new InvalidOperationException($"Attribute {Id} computed a non-finite value ({bad}).");
+            return value;
+        }
+
+        private bool TryComputeCurrentValue(float baseValue, object stackSource, int stackOverride,
+            out float value, out float badValue, out bool hasOver)
+        {
+            hasOver = false;
+            badValue = 0f;
+            if (!float.IsFinite(baseValue)) { value = 0f; badValue = baseValue; return false; }
+            if (_modifiers == null || _modifiers.Count == 0) { value = baseValue; return true; }
             float add = 0f, mul = 1f, div = 1f, over = 0f;
-            bool hasOver = false;
             for (int i = 0; i < _modifiers.Count; i++)
             {
                 ActiveModifier m = _modifiers[i];
+                int stacks = stackSource != null && ReferenceEquals(m.Source, stackSource) ? stackOverride : m.StackCount;
                 switch (m.Operation)
                 {
-                    case ModifierOperation.Add: add += m.Magnitude * m.StackCount; break;
-                    case ModifierOperation.Multiply: mul *= 1f + (m.Magnitude - 1f) * m.StackCount; break;
-                    case ModifierOperation.Divide: div *= 1f + (m.Magnitude - 1f) * m.StackCount; break;
+                    case ModifierOperation.Add: add += m.Magnitude * stacks; break;
+                    case ModifierOperation.Multiply: mul *= stacks == 1 ? m.Magnitude : 1f + (m.Magnitude - 1f) * stacks; break;
+                    case ModifierOperation.Divide: div *= stacks == 1 ? m.Magnitude : 1f + (m.Magnitude - 1f) * stacks; break;
                     case ModifierOperation.Override: hasOver = true; over = m.Magnitude; break;
                 }
             }
-            float value = hasOver ? over : (baseValue + add) * mul / div;
-            if (!float.IsFinite(value))
-                throw new InvalidOperationException($"Attribute {Id} computed a non-finite value ({value}).");
-            return value;
+            // Validate underlying formula even under Override so removing Override never poisons cleanup.
+            float underlying = (baseValue + add) * mul / div;
+            value = hasOver ? over : underlying;
+            if (!float.IsFinite(value) || !float.IsFinite(underlying))
+            {
+                badValue = float.IsFinite(value) ? underlying : value;
+                return false;
+            }
+            return true;
         }
 
         private void CommitCurrentValue(float value)

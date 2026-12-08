@@ -28,19 +28,14 @@ namespace ZFramework.GAS.Editor
             while (property.Next(true)) if (property.propertyType == SerializedPropertyType.String) builder.Append(' ').Append(property.stringValue);
             return SearchCache[asset] = builder.ToString();
         }
-        public static void Search(string query, List<GameplayAbilityAsset> results)
+        internal static void UpdatePaths(string[] imported, string[] deleted)
         {
-            results.Clear(); var assets = Abilities;
-            for (int i = 0; i < assets.Count; i++) if (string.IsNullOrEmpty(query) || SearchText(assets[i]).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0) results.Add(assets[i]);
-        }
-        internal static void UpdatePaths(string[] imported, string[] deleted, string[] moved, string[] oldPaths)
-        {
-            var touched = new HashSet<string>(imported.Concat(deleted).Concat(moved).Concat(oldPaths).Where(p => p.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)));
+            var touched = new HashSet<string>(imported.Concat(deleted).Where(p => p.EndsWith(".asset", StringComparison.OrdinalIgnoreCase)));
             if (touched.Count == 0) return;
             foreach (var key in SearchCache.Keys.ToArray()) if (key == null || touched.Contains(AssetDatabase.GetAssetPath(key))) SearchCache.Remove(key);
             if (_abilities != null || _effects != null)
             {
-                var assets = imported.Concat(moved).Where(p => touched.Contains(p)).Distinct().SelectMany(AssetDatabase.LoadAllAssetsAtPath).ToArray();
+                var assets = imported.Where(touched.Contains).Distinct().SelectMany(AssetDatabase.LoadAllAssetsAtPath).ToArray();
                 if (_abilities != null) _abilities = _abilities.Where(a => a != null && !touched.Contains(AssetDatabase.GetAssetPath(a))).Concat(assets.OfType<GameplayAbilityAsset>()).Distinct().OrderBy(a => a.name, StringComparer.OrdinalIgnoreCase).ToArray();
                 if (_effects != null) _effects = _effects.Where(a => a != null && !touched.Contains(AssetDatabase.GetAssetPath(a))).Concat(assets.OfType<GameplayEffectAsset>()).Distinct().OrderBy(a => a.name, StringComparer.OrdinalIgnoreCase).ToArray();
             }
@@ -63,7 +58,7 @@ namespace ZFramework.GAS.Editor
             EditorApplication.delayCall += () =>
             {
                 _queued = false; var added = Imported.ToArray(); var removed = Deleted.ToArray(); Imported.Clear(); Deleted.Clear();
-                SkillIndex.UpdatePaths(added, removed, Array.Empty<string>(), Array.Empty<string>());
+                SkillIndex.UpdatePaths(added, removed);
                 ImportedAssets?.Invoke(added);
             };
         }

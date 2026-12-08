@@ -39,7 +39,7 @@ namespace ZFramework.GAS.Unity
             {
                 if (!_invalidating.Add(changed) || !Dependents.TryGetValue(changed, out var entries)) return;
                 for (int i = entries.Count - 1; i >= 0; i--)
-                    if (entries[i].TryGetTarget(out var parent) && parent != null)
+                    if (entries[i].TryGetTarget(out var parent) && parent != null && !_invalidating.Contains(parent))
                     {
                         if (parent is IDefinitionAsset asset) asset.InvalidateDefinition();
                         else InvalidateDependents(parent);

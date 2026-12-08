@@ -47,7 +47,7 @@ namespace ZFramework.GAS.Editor.Tests
         [Test]
         public void PhysicsQueriesUseTheInjectedSceneAndReuseItsBuffer()
         {
-            var scene = SceneManager.CreateScene("GAS Query " + Guid.NewGuid(), new CreateSceneParameters(LocalPhysicsMode.Physics3D));
+            var scene = EditorSceneManager.NewPreviewScene();
             var local = new GameObject("Local target");
             var decoy = new GameObject("Other scene target");
             var owner = new AbilitySystemComponent();
@@ -78,7 +78,7 @@ namespace ZFramework.GAS.Editor.Tests
                 owner.Clear();
                 UnityEngine.Object.DestroyImmediate(local);
                 UnityEngine.Object.DestroyImmediate(decoy);
-                EditorSceneManager.CloseScene(scene, true);
+                EditorSceneManager.ClosePreviewScene(scene);
             }
         }
     }

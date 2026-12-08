@@ -63,11 +63,9 @@ namespace ZFramework.GAS
 
         internal GameplayEffectDefinition CommittedCooldown;
         internal EffectEvaluationContext PreparedDefaultContext;
-        internal int OwnedTagCount;
-        internal int ActiveOwnedTasks;
-        internal int RegisteredTasks;
-        internal GameplayAbilityTask FirstRegisteredTask;
-        internal bool Committing;
+        internal int GrantSlot, ActiveSlot = -1, OwnedTagCount, ActiveOwnedTasks, RegisteredTasks;
+        internal GameplayAbilityTask TaskHead, TaskTail;
+        internal bool Committing, AutoEndWhenIdle;
 
         internal EffectEvaluationContext DefaultContext
         {
@@ -80,9 +78,9 @@ namespace ZFramework.GAS
             }
         }
 
-        internal GameplayAbilitySpec(GameplayAbilityDefinition definition, AbilitySystemComponent owner, int level)
+        internal GameplayAbilitySpec(GameplayAbilityDefinition definition, AbilitySystemComponent owner, int level, int grantSlot)
         {
-            Definition = definition; Owner = owner; Level = level;
+            Definition = definition; Owner = owner; Level = level; GrantSlot = grantSlot;
         }
 
         public bool IsOnCooldown

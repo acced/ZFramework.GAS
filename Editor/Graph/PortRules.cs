@@ -96,29 +96,26 @@ namespace ZFramework.GAS.Editor
                 else if (parent is GameplayEffectAsset)
                 {
                     if (Links(parent).Any(l => l.Port.Equals(port) && l.Child == child)) error = "同一时机已经引用该效果";
-                    else if (Reaches(child, parent, new HashSet<ScriptableObject>(), 0)) error = "子效果链会形成循环或超过 8 层";
-                    else if (document != null)
-                    {
-                        bool ExceedsDepth(ScriptableObject current, int depth, HashSet<ScriptableObject> path)
-                        {
-                            if (depth > 8 || !path.Add(current)) return true;
-                            var children = Links(current).Select(l => l.Child);
-                            if (current == parent) children = children.Append(child);
-                            bool invalid = children.Any(c => ExceedsDepth(c, depth + 1, path));
-                            path.Remove(current); return invalid;
-                        }
-                        if (document.Assets.OfType<GameplayEffectAsset>().Any(a => ExceedsDepth(a, 0, new HashSet<ScriptableObject>())))
-                            error = "连接后完整子效果链会超过 8 层，或存在循环";
-                    }
+                    else if (HasInvalidChain(parent, parent, child)) error = "子效果链会形成循环或超过 8 层";
+                    else if (document != null && document.Assets.OfType<GameplayEffectAsset>().Any(a => HasInvalidChain(a, parent, child)))
+                        error = "连接后完整子效果链会超过 8 层，或存在循环";
                 }
             }
             return error == null;
         }
-        private static bool Reaches(ScriptableObject node, ScriptableObject target, HashSet<ScriptableObject> path, int depth)
+        internal static bool HasInvalidChain(ScriptableObject start, ScriptableObject extraParent = null, ScriptableObject extraChild = null)
         {
-            if (node == target || depth > 8 || !path.Add(node)) return true;
-            bool result = Links(node).Any(link => Reaches(link.Child, target, path, depth + 1));
-            path.Remove(node); return result;
+            var path = new HashSet<ScriptableObject>();
+            bool Visit(ScriptableObject current, int depth)
+            {
+                if (depth > 8 || !path.Add(current)) return true;
+                var children = Links(current).Select(l => l.Child);
+                if (current == extraParent && extraChild != null) children = children.Append(extraChild);
+                bool invalid = children.Any(c => Visit(c, depth + 1));
+                path.Remove(current);
+                return invalid;
+            }
+            return Visit(start, 0);
         }
         public static bool HasGrantedTag(SerializedObject so)
         {

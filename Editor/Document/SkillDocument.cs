@@ -77,14 +77,7 @@ namespace ZFramework.GAS.Editor
         public PlaybackModel Playback { get; } = new();
         public LayoutStore Layout { get; private set; }
         public GameObject PreviewPrefab { get; set; }
-        private float _previewEnd;
-        public event Action PreviewRangeChanged;
-        public float PreviewEnd
-        {
-            get=>_previewEnd;
-            set{if(_previewEnd==value)return;_previewEnd=value;PreviewRangeChanged?.Invoke();}
-        }
-        public float PlaybackDuration => Mathf.Max(SkillEditorExtensions.Asset(Root) is { } asset ? SkillEditorExtensions.Timeline.Duration(asset) : 0, PreviewEnd);
+        public float PlaybackDuration => SkillEditorExtensions.Asset(Root) is { } asset ? SkillEditorExtensions.Timeline.Duration(asset) : 0;
         public event Action<ChangeSet> Changed;
         private void Publish(ChangeSet change) => Changed?.Invoke(change);
         public event Action<string> Feedback;
@@ -111,7 +104,7 @@ namespace ZFramework.GAS.Editor
         {
             Layout?.Save(); Layout?.Dispose();
             ClearPendingChanges();
-            ClearPool(); _loose.Clear(); PreviewEnd=0; Root = root;
+            ClearPool(); _loose.Clear(); Root = root;
             Layout = new LayoutStore(root,trackUndo:true);
             foreach (string key in Layout.LooseAssets)
             {
@@ -242,7 +235,7 @@ namespace ZFramework.GAS.Editor
             foreach (var child in AssetReferences.Children(asset))
             {
                 // Undo can restore a referenced subasset as a transient object. Reattach it to its owner before saving.
-                if (restoreSubassets && !EditorUtility.IsPersistent(child)) AssetDatabase.AddObjectToAsset(child, asset);
+                if (restoreSubassets && EditorUtility.IsPersistent(asset) && !EditorUtility.IsPersistent(child)) AssetDatabase.AddObjectToAsset(child, asset);
                 if (!_parents.TryGetValue(child, out var parents)) _parents[child] = parents = new HashSet<ScriptableObject>();
                 parents.Add(asset); Visit(child, visited, restoreSubassets);
             }

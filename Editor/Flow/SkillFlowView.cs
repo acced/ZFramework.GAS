@@ -79,7 +79,7 @@ namespace ZFramework.GAS.Editor
             _graph.RegisterCallback<DetachFromPanelEvent>(_=>SkillEventRecorder.Release());
             _graph.RegisterCallback<KeyDownEvent>(e =>
             {
-                if (e.target is TextField || e.target is TextElement || (e.target is VisualElement ve && ve.GetFirstAncestorOfType<TextField>() != null)) return;
+                if (SkillEditorWindow.IsTextInput(e.target)) return;
                 if (e.keyCode == KeyCode.Space && _owner != null && _rootPath != null)
                 {
                     SkillActionSearch.Open(GUIUtility.GUIToScreenPoint(_graph.worldBound.center), t => Insert(_rootPath, t));
@@ -165,8 +165,8 @@ namespace ZFramework.GAS.Editor
         {
             _graph.ClearSelection();
             foreach(var e in _graph.graphElements.ToList()) _graph.RemoveElement(e);
-            _nodes.Clear(); _branchModes.Clear(); _entries.menu.MenuItems().Clear(); _rootPath=null; _pausedNode=null; _crumb.text="";
-            if (_doc.Root==null) return;
+            _nodes.Clear(); _branchModes.Clear(); _pausedNode=null; _crumb.text="";
+            if (_doc.Root==null) { _entries.menu.MenuItems().Clear(); _rootPath=null; return; }
             RefreshEntries(out string entry);
             _layoutKey=AssetReferences.Key(_owner)+"#"+(_marker ?? _rootPath);
             _crumb.text=Breadcrumb(entry);
@@ -248,10 +248,7 @@ namespace ZFramework.GAS.Editor
             {
                 var p=item.FindPropertyRelative(path); if(p==null)continue;
                 var f=new PropertyField(p,label);f.AddToClassList("flow-field");node.extensionContainer.Add(f);f.BindProperty(p);
-                f.RegisterCallback<SerializedPropertyChangeEvent>(e=>{
-                    string changed=e.changedProperty.propertyPath;
-                    schedule.Execute(()=>{if(owner!=null)_doc.NotifySerializedChange(owner,changed);});
-                });
+                f.RegisterCallback<SerializedPropertyChangeEvent>(e => { if (owner != null) _doc.NotifySerializedChange(owner, e.changedProperty.propertyPath); });
             }
         }
         private void AddNode(Node node,string id,int col,int row)

@@ -32,8 +32,6 @@ namespace ZFramework.GAS.Editor
         }
         public static PausedFrame Frame { get; private set; }
         public static bool Has(string id)=>SkillBreakpoints.instance.Contains(id);
-
-        public static string PausedActionId { get; private set; }
         private sealed class QueryResult {public readonly List<string> Names=new();}
         private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<SkillExecutionContext,QueryResult> LastTargets=new();
         private static bool _next,_subscribed;
@@ -59,7 +57,7 @@ namespace ZFramework.GAS.Editor
             {
                 if (state == PlayModeStateChange.ExitingEditMode) { Subscribe(); return; }
                 if (state == PlayModeStateChange.EnteredEditMode || state == PlayModeStateChange.ExitingPlayMode)
-                { PausedActionId = null; PauseNext = false; Frame = null; Subscribe(); }
+                { PauseNext = false; Frame = null; Subscribe(); }
             };
         }
         public static void Toggle(string actionId)
@@ -71,7 +69,7 @@ namespace ZFramework.GAS.Editor
             if (!EditorApplication.isPlaying || EditorApplication.isPaused) return;
             if (!PauseNext && !Has(id)) return;
             Frame = new PausedFrame(context, id, label);
-            PauseNext = false; PausedActionId = id;
+            PauseNext = false;
             EditorApplication.isPaused = true;
         }
         public static void StepScene()

@@ -29,30 +29,5 @@ namespace ZFramework.GAS.Editor
             fold.TrackPropertyValue(displayName, p => fold.text = string.IsNullOrWhiteSpace(p.stringValue) ? "未命名参数" : p.stringValue);
             return fold;
         }
-        public override float GetPropertyHeight(SerializedProperty property, GUIContent label)
-        {
-            float height = EditorGUIUtility.singleLineHeight;
-            if (property.isExpanded)
-                foreach (var field in Fields) height += EditorGUIUtility.standardVerticalSpacing + EditorGUI.GetPropertyHeight(property.FindPropertyRelative(field.path), true);
-            return height;
-        }
-        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
-        {
-            EditorGUI.BeginProperty(position, label, property);
-            var row = new Rect(position.x, position.y, position.width, EditorGUIUtility.singleLineHeight);
-            property.isExpanded = EditorGUI.Foldout(row, property.isExpanded, new GUIContent(Title(property)), true);
-            if (property.isExpanded)
-            {
-                EditorGUI.indentLevel++;
-                foreach (var field in Fields)
-                {
-                    row.y += row.height + EditorGUIUtility.standardVerticalSpacing;
-                    var child = property.FindPropertyRelative(field.path); row.height = EditorGUI.GetPropertyHeight(child, true);
-                    EditorGUI.PropertyField(row, child, new GUIContent(field.label), true);
-                }
-                EditorGUI.indentLevel--;
-            }
-            EditorGUI.EndProperty();
-        }
     }
 }

@@ -35,7 +35,6 @@ namespace ZFramework.GAS.Editor
         private readonly VisualElement _clipRow;
         private FloatField _blendInField, _blendOutField, _fpsField;
         private Label _clipCaption;
-        private Label _tail;
         private BlendRamps _ramps;
         private readonly VisualElement _marquee;
         private bool _selecting;
@@ -126,7 +125,6 @@ namespace ZFramework.GAS.Editor
             RegisterCallback<KeyDownEvent>(OnKey);
             RegisterCallback<GeometryChangedEvent>(_ => { DrawRuler(); PositionElements(); });
             doc.Changed += Rebuild; doc.Selection.Changed += SelectionChanged; doc.Playback.Changed += PlaybackChanged;
-            doc.PreviewRangeChanged+=PreviewRangeChanged;
         }
         private float Duration => ValidPositive(_doc.Root?.Animation()?.Duration ?? 1, 1);
         private float Fps => ValidPositive(_doc.Root?.Animation()?.FrameRate ?? 30, 30);
@@ -149,14 +147,11 @@ namespace ZFramework.GAS.Editor
                         var property = TimelineCommands.Find(_doc.Serialized(_animation), element.Track.PropertyPath, element.Id);
                         if (property == null) { regroup = true; break; }
                         var span = element.Track.ReadSpan(property); element.Start = span.start; element.End = span.end;
-                        var label = element.View.Q<Label>();
-                        label.text = element.Track.PropertyPath == "cueRegions" ? $"{span.start:0.##}–{(span.end < 0 ? "结束" : span.end.ToString("0.##") + "s")}" : element.Track.Label(property);
-                        element.View.tooltip = element.Track.Label(property) + $" · {span.start:0.###}s";
-                        element.View.EnableInClassList("invalid-element", span.start < 0 || span.start > Duration || span.end > Duration);
+                        SyncElementView(element, property, element.Track.PropertyPath == "cueRegions");
                     }
                     if (!regroup)
                     {
-                        if (_clipCaption != null) _clipCaption.text = (_animation.Clip != null ? _animation.Clip.name : "时间轴") + $" · {_animation.Duration:0.##}s";
+                        if (_clipCaption != null) _clipCaption.text = ClipCaption(_animation);
                         _blendInField?.SetValueWithoutNotify(_animation.BlendIn);
                         _blendOutField?.SetValueWithoutNotify(_animation.BlendOut);
                         _fpsField?.SetValueWithoutNotify(_animation.FrameRate);
@@ -185,9 +180,8 @@ namespace ZFramework.GAS.Editor
             clip.RegisterCallback<PointerDownEvent>(_ => { _doc.Selection.Select(animation); Focus(); });
             _ramps = new BlendRamps(this, animation); clipLane.Add(_ramps);
             // 文字放在斜坡绘制层上方，保持可读；忽略拾取以免遮住混入、混出手柄。
-            _clipCaption = new Label((animation.Clip != null ? animation.Clip.name : "时间轴") + $"  ·  {animation.Duration:0.##}s") { pickingMode = PickingMode.Ignore };
+            _clipCaption = new Label(ClipCaption(animation)) { pickingMode = PickingMode.Ignore };
             _clipCaption.AddToClassList("animation-clip-caption"); clipLane.Add(_clipCaption);
-            _tail=new Label("后续 · 独立任务"){pickingMode=PickingMode.Ignore};_tail.AddToClassList("preview-tail");clipLane.Add(_tail);
             clip.tooltip = _clipCaption.text;
             var frames=AddRow("帧数据",SkillColors.Animation,null);
             var info=new Label{ name="frame-data" };frames.Lane.Add(info); UpdateFrameData(info);
@@ -214,9 +208,8 @@ namespace ZFramework.GAS.Editor
                             var diamond = new VisualElement { pickingMode = PickingMode.Ignore };
                             diamond.AddToClassList("event-diamond"); diamond.style.backgroundColor = track.Color; view.Add(diamond);
                         }
-                        var label = new Label(cues ? $"{span.start:0.##}–{(span.end < 0 ? "结束" : span.end.ToString("0.##") + "s")}" : track.Label(item)); label.pickingMode = PickingMode.Ignore; view.Add(label);
-                        view.tooltip = $"{track.Label(item)}  ·  {span.start:0.000}s" + (track.Shape == TrackElementShape.Range ? $" → {(span.end < 0 ? "随动画结束" : span.end.ToString("0.000") + "s")}" : "");
-                        if (span.start > Duration || span.start < 0 || span.end > Duration) view.AddToClassList("invalid-element");
+                        var label = new Label { pickingMode = PickingMode.Ignore }; view.Add(label);
+                        SyncElementView(element, item, cues);
                         lane.Add(view); _elements.Add(element); row.Elements.Add(element); BindDrag(element);
                         if (Mathf.Abs(_doc.Playback.Speed - 1) > .01f)
                         {
@@ -227,6 +220,14 @@ namespace ZFramework.GAS.Editor
                 }
             }
             _tracks.Add(_head); _tracks.Add(_marquee); PackRows(); PositionElements(); DrawRuler(); SelectionChanged(); PlaybackChanged();
+        }
+        private static string ClipCaption(SkillAnimationAsset animation) => (animation.Clip != null ? animation.Clip.name : "时间轴") + $"  ·  {animation.Duration:0.##}s";
+        private void SyncElementView(ElementView element, SerializedProperty item, bool cues)
+        {
+            string title = element.Track.Label(item);
+            element.View.Q<Label>().text = cues ? $"{element.Start:0.##}–{(element.End < 0 ? "结束" : element.End.ToString("0.##") + "s")}" : title;
+            element.View.tooltip = $"{title}  ·  {element.Start:0.000}s" + (element.Track.Shape == TrackElementShape.Range ? $" → {(element.End < 0 ? "随动画结束" : element.End.ToString("0.000") + "s")}" : "");
+            element.View.EnableInClassList("invalid-element", element.Start < 0 || element.Start > Duration || element.End > Duration);
         }
         private RowView AddRow(string title, Color color, ITrackType track, string cueTag = null)
         {
@@ -508,11 +509,7 @@ namespace ZFramework.GAS.Editor
                 if (!dragging || moved.Length == 0 || !float.IsFinite(e.position.x)) return;
                 float anchor = resize == 1 ? (element.End < 0 ? Duration : element.End) : element.Start;
                 float candidate = TimelineMath.Snap(anchor + (e.position.x - origin) / _zoom, Fps, e.altKey);
-                if (!e.altKey)
-                {
-                    var targets = _elements.Where(x => !moved.Contains(x)).SelectMany(x => new[] { x.Start, x.End < 0 ? Duration : x.End }).Append(_doc.Playback.Time);
-                    foreach (float t in targets) if (Mathf.Abs(candidate - t) * _zoom < 6) { candidate = t; break; }
-                }
+                if (!e.altKey) candidate = SnapToNeighbors(candidate, moved);
                 delta = candidate - anchor;
                 if (resize == 0)
                 {
@@ -547,6 +544,19 @@ namespace ZFramework.GAS.Editor
             });
             element.View.RegisterCallback<PointerCaptureOutEvent>(_ => { if (dragging) { dragging = false; _dragging = false; _dragSpans.Clear(); FinishDrag(); } });
         }
+        private float SnapToNeighbors(float candidate, ElementView[] moved)
+        {
+            float threshold = 6f / _zoom;
+            for (int i = 0; i < _elements.Count; i++)
+            {
+                var x = _elements[i];
+                if (Array.IndexOf(moved, x) >= 0) continue;
+                if (Mathf.Abs(candidate - x.Start) < threshold) return x.Start;
+                float end = x.End < 0 ? Duration : x.End;
+                if (Mathf.Abs(candidate - end) < threshold) return end;
+            }
+            return Mathf.Abs(candidate - _doc.Playback.Time) < threshold ? _doc.Playback.Time : candidate;
+        }
         private void PreviewDrag(ElementView element, float start, float end)
         { _dragSpans[element] = (start, end); Position(element, start, end); }
         private void FinishDrag()
@@ -573,16 +583,8 @@ namespace ZFramework.GAS.Editor
             var clip = _tracks.Q<Label>(className: "animation-clip"); if (clip != null) { clip.style.width = Duration * _zoom; clip.style.left = -_offset; }
             if (_clipCaption != null) { _clipCaption.style.left = -_offset + 7; _clipCaption.style.width = Mathf.Max(0, Duration * _zoom - 14); }
             _ramps?.Layout();
-            PositionTail();
             PlaybackChanged();
         }
-        private void PositionTail()
-        {
-            if(_tail==null)return;
-            _tail.style.left=Duration*_zoom-_offset;_tail.style.width=Mathf.Max(0,_doc.PreviewEnd-Duration)*_zoom;
-            _tail.style.display=_doc.PreviewEnd>Duration?DisplayStyle.Flex:DisplayStyle.None;
-        }
-        private void PreviewRangeChanged(){PositionTail();UpdateFrameData(_tracks.Q<Label>("frame-data"));PlaybackChanged();}
         private void DrawRuler()
         {
             _ruler.Clear(); float width = _ruler.layout.width; if (float.IsNaN(width) || width < 1) return;
@@ -600,7 +602,7 @@ namespace ZFramework.GAS.Editor
             _head.EnableInClassList("live-playhead", _doc.Playback.Live);
             _play.SetEnabled(!_doc.Playback.Live);
             _loopToggle.SetValueWithoutNotify(_doc.Playback.Loop);
-            _clock.text = (_doc.Playback.Live ? "运行时 · " : "") + $"{_doc.Playback.Time:0.00}s / {Mathf.Max(Duration,_doc.PreviewEnd):0.00}s · {Mathf.RoundToInt(_doc.Playback.Time * Fps)}f";
+            _clock.text = (_doc.Playback.Live ? "运行时 · " : "") + $"{_doc.Playback.Time:0.00}s / {Duration:0.00}s · {Mathf.RoundToInt(_doc.Playback.Time * Fps)}f";
             _play.text = _doc.Playback.Playing ? "Ⅱ" : "▶";
             // 用刚算出的位置判断：resolvedStyle 要等下一次布局才更新，读它会让平移后的显隐慢一拍。
             float headX = TimelineMath.X(_doc.Playback.Time, _zoom, _offset);
@@ -688,16 +690,9 @@ namespace ZFramework.GAS.Editor
                     iter.stringValue = Guid.NewGuid().ToString("N");
             }
         }
-        private static bool IsTextInputTarget(object target)
-        {
-            if (target is TextElement) return true;
-            for (var v = target as VisualElement; v != null; v = v.parent)
-                if (v is TextField || v is FloatField || v is IntegerField) return true;
-            return false;
-        }
         private void OnKey(KeyDownEvent e)
         {
-            if (IsTextInputTarget(e.target) || _doc.Root?.Animation() == null) return;
+            if (SkillEditorWindow.IsTextInput(e.target) || _doc.Root?.Animation() == null) return;
             switch (e.keyCode)
             {
                 case KeyCode.Space: TogglePlay(); break;
@@ -718,6 +713,6 @@ namespace ZFramework.GAS.Editor
             }
             e.StopPropagation();
         }
-        public void Dispose() { _doc.Changed -= Rebuild; _doc.Selection.Changed -= SelectionChanged; _doc.Playback.Changed -= PlaybackChanged; _doc.PreviewRangeChanged-=PreviewRangeChanged; }
+        public void Dispose() { _doc.Changed -= Rebuild; _doc.Selection.Changed -= SelectionChanged; _doc.Playback.Changed -= PlaybackChanged; }
     }
 }

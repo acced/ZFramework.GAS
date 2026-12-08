@@ -9,6 +9,7 @@ namespace ZFramework.GAS
     public sealed class AbilitySystemComponent
     {
         private readonly List<GameplayAbilitySpec> _abilities = new();
+        private readonly List<GameplayAbilitySpec> _activeAbilities = new();
         private readonly GameplayTaskHost _tasks = new(ownsAbilityTasks: true);
         private bool _clearing, _ticking;
 
@@ -42,8 +43,29 @@ namespace ZFramework.GAS
                 _tasks.CurrentTask = null;
                 Effects.Tick(deltaTime);
                 _tasks.Tick(deltaTime);
+                if (_tasks.NeedsIdleSweep) SweepIdleAbilities();
             }
             finally { _ticking = false; }
+        }
+
+        private void SweepIdleAbilities()
+        {
+            while (_tasks.NeedsIdleSweep)
+            {
+                _tasks.NeedsIdleSweep = false;
+                for (int i = _activeAbilities.Count - 1; i >= 0; i--)
+                {
+                    if (i >= _activeAbilities.Count) { i = _activeAbilities.Count; continue; }
+                    if (_activeAbilities[i] is { AutoEndWhenIdle: true, IsActive: true, ActiveOwnedTasks: 0 } s)
+                        EndAbility(s);
+                }
+            }
+        }
+
+        private void EnsureOwned(GameplayAbilitySpec spec)
+        {
+            if (spec == null || !ReferenceEquals(spec.Owner, this))
+                throw new ArgumentException("Unknown grant.", nameof(spec));
         }
 
         public GameplayAbilityTask CurrentTask => _tasks.CurrentTask;
@@ -54,21 +76,25 @@ namespace ZFramework.GAS
 
         public void StartTask(GameplayAbilitySpec spec, GameplayAbilityTask task)
         {
-            GasAssert.That(ReferenceEquals(spec.Owner, this) && spec.IsGranted, "Unknown grant.");
-            if (_clearing || !spec.IsActive) throw new InvalidOperationException("Cannot start a task outside an active ability.");
+            EnsureOwned(spec);
+            if (_clearing || !spec.IsGranted || !spec.IsActive) throw new InvalidOperationException("Cannot start a task outside an active ability.");
             _tasks.Start(spec, task);
         }
 
         public GameplayAbilitySpec GrantAbility(GameplayAbilityDefinition definition, int level = 1)
         {
-            var spec = new GameplayAbilitySpec(definition ?? throw new ArgumentNullException(nameof(definition)), this, level);
+            var spec = new GameplayAbilitySpec(definition ?? throw new ArgumentNullException(nameof(definition)), this, level, _abilities.Count);
             _abilities.Add(spec);
             return spec;
         }
 
         public bool RemoveAbility(GameplayAbilitySpec spec)
         {
-            if (spec == null || !_abilities.Remove(spec)) return false;
+            if (spec == null || !ReferenceEquals(spec.Owner, this) || !spec.IsGranted) return false;
+            int slot = spec.GrantSlot, last = _abilities.Count - 1;
+            if (slot != last) { var moved = _abilities[last]; _abilities[slot] = moved; moved.GrantSlot = slot; }
+            _abilities.RemoveAt(last);
+            spec.GrantSlot = -1;
             spec.IsGranted = false;
             DeactivateInternal(spec, cancelled: true);
             return true;
@@ -76,7 +102,7 @@ namespace ZFramework.GAS
 
         public void UpdateAbilityDefinition(GameplayAbilitySpec spec, GameplayAbilityDefinition definition)
         {
-            if (spec == null || !ReferenceEquals(spec.Owner, this) || !_abilities.Contains(spec))
+            if (spec == null || !ReferenceEquals(spec.Owner, this) || !spec.IsGranted)
                 throw new ArgumentException("Unknown grant.", nameof(spec));
             if (spec.IsActive) throw new InvalidOperationException("Cannot replace an executing definition.");
             spec.Definition = definition ?? throw new ArgumentNullException(nameof(definition));
@@ -92,20 +118,32 @@ namespace ZFramework.GAS
 
         public AbilityActivationCheck TryActivateAbility(GameplayAbilitySpec spec, EffectEvaluationContext context = null, bool autoCommit = true)
         {
+            EnsureOwned(spec);
             context ??= spec.DefaultContext;
             if (autoCommit) return Commit(spec, context, activate: true);
 
-            AbilityActivationCheck check = CheckActivation(spec, context);
+            AbilityActivationCheck check = CheckGates(spec);
             if (!check.Succeeded) return check;
+            int generation = Generation;
             spec.Committing = true;
-            try { return Activate(spec, context) ? default : new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能在激活期间结束"); }
+            try
+            {
+                check = CheckCost(spec.Definition.Cost, context);
+                if (!check.Succeeded) return check;
+                if (generation != Generation || _clearing || !spec.IsGranted || spec.IsActive)
+                    return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能在激活期间结束");
+                return Activate(spec, context) ? default : new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能在激活期间结束");
+            }
             finally { spec.Committing = false; }
         }
 
         public AbilityActivationCheck CommitAbility(GameplayAbilitySpec spec, int activationVersion)
-            => spec.ActivationVersion == activationVersion
+        {
+            EnsureOwned(spec);
+            return spec.ActivationVersion == activationVersion
                 ? Commit(spec, spec.EvaluationContext, activate: false)
                 : new AbilityActivationCheck(AbilityActivationResult.Inactive, "施放版本已结束");
+        }
 
         public AbilityActivationCheck CheckActivation(GameplayAbilitySpec spec, EffectEvaluationContext context = null)
         {
@@ -124,11 +162,12 @@ namespace ZFramework.GAS
             AbilityActivationCheck check = activate ? CheckGates(spec) : CheckCommitGates(spec);
             if (!check.Succeeded || (!activate && spec.IsCommitted)) return check;
 
-            GameplayEffectDefinition cost = spec.Definition.Cost, cooldown = spec.Definition.Cooldown;
-            if (cost == null && cooldown == null)
+            int generation = Generation, initialVersion = spec.ActivationVersion;
+            spec.Committing = true;
+            try
             {
-                spec.Committing = true;
-                try
+                GameplayEffectDefinition cost = spec.Definition.Cost, cooldown = spec.Definition.Cooldown;
+                if (cost == null && cooldown == null)
                 {
                     if (activate && !Activate(spec, context)) return CompleteCommit(spec, spec.ActivationVersion);
                     spec.IsCommitted = true;
@@ -136,42 +175,62 @@ namespace ZFramework.GAS
                     OnAbilityCommitted?.Invoke(spec);
                     return CompleteCommit(spec, version);
                 }
-                finally { spec.Committing = false; }
-            }
+                int costCount = cost?.Modifiers.Length ?? 0, cdCount = cooldown?.Modifiers.Length ?? 0, total = costCount + cdCount;
+                if (total == 0)
+                {
+                    GameplayEffectSpec costSpec = cost == null ? default : new GameplayEffectSpec(cost, Attributes, this, context: context);
+                    GameplayEffectSpec cdSpec = cooldown == null ? default : new GameplayEffectSpec(cooldown, Attributes, this, context: context);
+                    float duration = cooldown != null ? cdSpec.ResolveDuration(Attributes) : 0f;
+                    float period = cooldown != null ? cdSpec.ResolvePeriod(Attributes) : 0f;
+                    return FinalizeCommit(spec, context, activate, generation, initialVersion, cost, costSpec, default, cooldown, cdSpec, default, duration, period);
+                }
 
-            int costCount = cost?.Modifiers.Length ?? 0, cdCount = cooldown?.Modifiers.Length ?? 0, total = costCount + cdCount;
-            float[] rented = null;
-            Span<float> values = total <= 128 ? stackalloc float[total] : (rented = ArrayPool<float>.Shared.Rent(total));
-            try
+                float[] rented = null;
+                Span<float> values = total <= 128 ? stackalloc float[total] : (rented = ArrayPool<float>.Shared.Rent(total));
+                try
+                {
+                    GameplayEffectSpec costSpec = cost == null ? default : new GameplayEffectSpec(cost, Attributes, this, context: context);
+                    GameplayEffectSpec cdSpec = cooldown == null ? default : new GameplayEffectSpec(cooldown, Attributes, this, context: context);
+                    Span<float> costValues = values.Slice(0, costCount), cdValues = values.Slice(costCount, cdCount);
+
+                    for (int i = 0; i < costCount; i++) costValues[i] = costSpec.Resolve(cost.Modifiers[i].Magnitude, Attributes);
+                    check = CheckCost(cost, costValues);
+                    if (!check.Succeeded) return check;
+
+                    for (int i = 0; i < cdCount; i++) cdValues[i] = cdSpec.Resolve(cooldown.Modifiers[i].Magnitude, Attributes);
+                    float duration = cooldown != null ? cdSpec.ResolveDuration(Attributes) : 0f;
+                    float period = cooldown != null ? cdSpec.ResolvePeriod(Attributes) : 0f;
+                    return FinalizeCommit(spec, context, activate, generation, initialVersion, cost, costSpec, costValues, cooldown, cdSpec, cdValues, duration, period);
+                }
+                finally { if (rented != null) ArrayPool<float>.Shared.Return(rented); }
+            }
+            finally { spec.Committing = false; }
+        }
+
+        private AbilityActivationCheck FinalizeCommit(GameplayAbilitySpec spec, EffectEvaluationContext context, bool activate,
+            int generation, int initialVersion,
+            GameplayEffectDefinition cost, in GameplayEffectSpec costSpec, ReadOnlySpan<float> costValues,
+            GameplayEffectDefinition cooldown, in GameplayEffectSpec cdSpec, ReadOnlySpan<float> cdValues,
+            float duration, float period)
+        {
+            if (generation != Generation || _clearing || !spec.IsGranted)
+                return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能在提交期间结束");
+            if (activate)
             {
-                GameplayEffectSpec costSpec = cost == null ? default : new GameplayEffectSpec(cost, Attributes, this, context: context);
-                GameplayEffectSpec cdSpec = cooldown == null ? default : new GameplayEffectSpec(cooldown, Attributes, this, context: context);
-                Span<float> costValues = values.Slice(0, costCount), cdValues = values.Slice(costCount, cdCount);
-
-                for (int i = 0; i < costCount; i++) costValues[i] = costSpec.Resolve(cost.Modifiers[i].Magnitude, Attributes);
-                check = CheckCost(cost, costValues);
-                if (!check.Succeeded) return check;
-
-                for (int i = 0; i < cdCount; i++) cdValues[i] = cdSpec.Resolve(cooldown.Modifiers[i].Magnitude, Attributes);
-                float duration = cooldown != null ? cdSpec.ResolveDuration(Attributes) : 0f;
-                float period = cooldown != null ? cdSpec.ResolvePeriod(Attributes) : 0f;
-
-                spec.Committing = true;
-                if (activate && !Activate(spec, context)) return CompleteCommit(spec, spec.ActivationVersion);
-                spec.IsCommitted = true;
-                int version = spec.ActivationVersion, generation = Generation;
-                if (cost != null) Effects.ApplyResolved(costSpec, costValues, 0f, 0f);
-                if (generation != Generation) return CompleteCommit(spec, version);
-                if (cooldown != null) { spec.CommittedCooldown = cooldown; Effects.ApplyResolved(cdSpec, cdValues, duration, period); }
-                if (generation == Generation && spec.ActivationVersion == version && spec.IsActive && spec.IsGranted)
-                    OnAbilityCommitted?.Invoke(spec);
-                return CompleteCommit(spec, version);
+                if (spec.IsActive || !Activate(spec, context)) return CompleteCommit(spec, spec.ActivationVersion);
             }
-            finally
+            else if (!spec.IsActive || spec.IsCommitted || spec.ActivationVersion != initialVersion)
             {
-                spec.Committing = false;
-                if (rented != null) ArrayPool<float>.Shared.Return(rented);
+                return CompleteCommit(spec, initialVersion);
             }
+            spec.IsCommitted = true;
+            int version = spec.ActivationVersion;
+            if (cost != null) Effects.ApplyResolved(costSpec, costValues, 0f, 0f);
+            if (generation != Generation) return CompleteCommit(spec, version);
+            if (cooldown != null) { spec.CommittedCooldown = cooldown; Effects.ApplyResolved(cdSpec, cdValues, duration, period); }
+            if (generation == Generation && spec.ActivationVersion == version && spec.IsActive && spec.IsGranted)
+                OnAbilityCommitted?.Invoke(spec);
+            return CompleteCommit(spec, version);
         }
 
         private static AbilityActivationCheck CompleteCommit(GameplayAbilitySpec spec, int version)
@@ -181,12 +240,15 @@ namespace ZFramework.GAS
         private bool Activate(GameplayAbilitySpec spec, EffectEvaluationContext context)
         {
             CancelAbilitiesWithTags(spec.Definition.CancelAbilitiesWithTags);
-            if (!spec.IsGranted) return false;
+            if (_clearing || !spec.IsGranted || spec.IsActive) return false;
             spec.EvaluationContext = context;
             spec.ActivationVersion++;
             spec.ActiveOwnedTasks = 0;
+            spec.AutoEndWhenIdle = false;
             spec.IsActive = true;
             spec.IsCommitted = false;
+            spec.ActiveSlot = _activeAbilities.Count;
+            _activeAbilities.Add(spec);
             GameplayTagSet tags = spec.Definition.ActivationOwnedTags;
             for (int i = 0; i < tags.Count && spec.IsActive; i++) { spec.OwnedTagCount++; OwnedTags.AddTag(tags[i]); }
             if (spec.IsActive) OnAbilityActivated?.Invoke(spec);
@@ -210,7 +272,7 @@ namespace ZFramework.GAS
 
         private AbilityActivationCheck CheckGates(GameplayAbilitySpec spec)
         {
-            GasAssert.That(ReferenceEquals(spec.Owner, this), "Unknown grant.");
+            EnsureOwned(spec);
             if (_clearing || !spec.IsGranted) return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能已被撤销");
             if (spec.IsActive || spec.Committing) return new AbilityActivationCheck(AbilityActivationResult.AlreadyActive, "技能正在执行");
 
@@ -229,7 +291,7 @@ namespace ZFramework.GAS
 
         private AbilityActivationCheck CheckCommitGates(GameplayAbilitySpec spec)
         {
-            GasAssert.That(ReferenceEquals(spec.Owner, this), "Unknown grant.");
+            EnsureOwned(spec);
             if (_clearing || !spec.IsActive) return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能未激活");
             if (spec.IsCommitted) return default;
             if (spec.Committing) return new AbilityActivationCheck(AbilityActivationResult.AlreadyActive, "技能正在提交");
@@ -260,16 +322,16 @@ namespace ZFramework.GAS
 
         private int CancelMatching(in GameplayTagSet tags, bool all)
         {
-            int count = _abilities.Count;
+            int count = _activeAbilities.Count;
             if (count == 0) return 0;
             if (count == 1)
             {
-                GameplayAbilitySpec s = _abilities[0];
-                return s.IsActive && (all || s.Definition.AbilityTags.HasAnyMatching(tags)) && EndAbility(s, true) ? 1 : 0;
+                GameplayAbilitySpec s = _activeAbilities[0];
+                return (all || s.Definition.AbilityTags.HasAnyMatching(tags)) && EndAbility(s, true) ? 1 : 0;
             }
             int cancelled = 0;
             var snapshot = ArrayPool<(GameplayAbilitySpec spec, int version)>.Shared.Rent(count);
-            for (int i = 0; i < count; i++) snapshot[i] = (_abilities[i], _abilities[i].ActivationVersion);
+            for (int i = 0; i < count; i++) { var s = _activeAbilities[i]; snapshot[i] = (s, s.ActivationVersion); }
             try
             {
                 for (int i = count - 1; i >= 0; i--)
@@ -291,9 +353,8 @@ namespace ZFramework.GAS
             {
                 Generation++;
                 SourceIdentity = new AbilitySourceIdentity(this);
-                for (int i = _abilities.Count - 1; i >= 0; i--)
-                    if (i < _abilities.Count) EndAbility(_abilities[i], true);
-                for (int i = 0; i < _abilities.Count; i++) _abilities[i].IsGranted = false;
+                while (_activeAbilities.Count > 0) EndAbility(_activeAbilities[_activeAbilities.Count - 1], true);
+                for (int i = 0; i < _abilities.Count; i++) { _abilities[i].IsGranted = false; _abilities[i].GrantSlot = -1; }
                 _abilities.Clear();
                 _tasks.Clear();
                 Effects.Clear();
@@ -309,21 +370,49 @@ namespace ZFramework.GAS
             ReadOnlySpan<EffectModifier> mods = cost.Modifiers;
             for (int i = 0; i < mods.Length; i++)
             {
-                ref readonly EffectModifier m = ref mods[i];
-                if (!Attributes.TryGet(m.Target, out GameplayAttribute attr))
-                    return new AbilityActivationCheck(AbilityActivationResult.InvalidConfiguration, "缺少消耗属性", attribute: m.Target);
-                if (m.Operation != ModifierOperation.Add) continue;
+                AttributeId target = mods[i].Target;
+                if (!Attributes.TryGet(target, out GameplayAttribute attr))
+                    return new AbilityActivationCheck(AbilityActivationResult.InvalidConfiguration, "缺少消耗属性", attribute: target);
 
                 bool seen = false;
                 for (int prev = 0; prev < i; prev++)
-                    if (mods[prev].Target == m.Target && mods[prev].Operation == ModifierOperation.Add) { seen = true; break; }
+                    if (mods[prev].Target == target) { seen = true; break; }
                 if (seen) continue;
 
-                float sum = values[i];
-                for (int next = i + 1; next < mods.Length; next++)
-                    if (mods[next].Target == m.Target && mods[next].Operation == ModifierOperation.Add) sum += values[next];
-                if (attr.CurrentValue + sum < 0f)
-                    return new AbilityActivationCheck(AbilityActivationResult.CannotAfford, "资源不足", attribute: m.Target, amount: -(attr.CurrentValue + sum));
+                float nextBase = attr.BaseValue, nextCurrent = attr.CurrentValue;
+                bool hasOverride = false;
+                for (int k = i; k < mods.Length; k++)
+                {
+                    if (mods[k].Target != target) continue;
+                    ModifierOperation op = mods[k].Operation;
+                    float v = values[k];
+                    if (!float.IsFinite(v) || (op == ModifierOperation.Divide && v == 0f))
+                        return new AbilityActivationCheck(AbilityActivationResult.InvalidConfiguration, "消耗数值无效或除零", attribute: target);
+                    float candidate = GameplayEffectContainer.StepBase(nextBase, op, v, 1);
+                    if (k > i && candidate == nextBase) continue;
+                    if (!attr.TryPreviewCurrentValue(candidate, out nextCurrent, out float bad, out hasOverride))
+                        return bad < 0f
+                            ? new AbilityActivationCheck(AbilityActivationResult.CannotAfford, "资源不足", attribute: target, amount: float.PositiveInfinity)
+                            : new AbilityActivationCheck(AbilityActivationResult.InvalidConfiguration, "消耗计算溢出或为非有限值", attribute: target);
+                    nextBase = candidate;
+                }
+                if (hasOverride)
+                {
+                    float overCur = attr.CurrentValue;
+                    for (int k = i; k < mods.Length; k++)
+                    {
+                        if (mods[k].Target != target) continue;
+                        overCur = GameplayEffectContainer.StepBase(overCur, mods[k].Operation, values[k], 1);
+                        if (!float.IsFinite(overCur))
+                            return overCur < 0f
+                                ? new AbilityActivationCheck(AbilityActivationResult.CannotAfford, "资源不足", attribute: target, amount: float.PositiveInfinity)
+                                : new AbilityActivationCheck(AbilityActivationResult.InvalidConfiguration, "消耗计算溢出或为非有限值", attribute: target);
+                    }
+                    if (overCur < 0f)
+                        return new AbilityActivationCheck(AbilityActivationResult.CannotAfford, "资源不足", attribute: target, amount: -overCur);
+                }
+                if (nextCurrent < 0f)
+                    return new AbilityActivationCheck(AbilityActivationResult.CannotAfford, "资源不足", attribute: target, amount: -nextCurrent);
             }
             return default;
         }
@@ -333,6 +422,11 @@ namespace ZFramework.GAS
             if (!spec.IsActive) return;
             int version = spec.ActivationVersion;
             spec.IsActive = false;
+            spec.AutoEndWhenIdle = false;
+            int slot = spec.ActiveSlot, last = _activeAbilities.Count - 1;
+            if (slot != last) { var moved = _activeAbilities[last]; _activeAbilities[slot] = moved; moved.ActiveSlot = slot; }
+            _activeAbilities.RemoveAt(last);
+            spec.ActiveSlot = -1;
             GameplayTagSet tags = spec.Definition.ActivationOwnedTags;
             int count = spec.OwnedTagCount;
             spec.OwnedTagCount = 0;

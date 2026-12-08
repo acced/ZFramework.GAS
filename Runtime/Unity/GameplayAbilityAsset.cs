@@ -44,7 +44,7 @@ namespace ZFramework.GAS.Unity
                 if (declared.Kind != value.Kind) throw new InvalidOperationException("参数类型不匹配: " + o.parameterId);
                 values[o.parameterId] = value;
             }
-            return values.Count == 0 ? SkillParameterValues.Empty : new SkillParameterValues(values, takeOwnership: true);
+            return values.Count == 0 ? SkillParameterValues.Empty : SkillParameterValues.WrapOwned(values);
         }
 
         public SkillActionDefinition[] BuildActions()

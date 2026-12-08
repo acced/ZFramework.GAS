@@ -121,8 +121,7 @@ namespace ZFramework.GAS.Editor
             float start = Mathf.Clamp(time, 0f, Mathf.Max(0f, duration));
             float end = Mathf.Min(duration, start + .25f);
             element.managedReferenceValue = new AudioSkillTrack { start = start, end = end };
-            base.InitializeNew(element, start, dropped);
-            element.FindPropertyRelative("end").floatValue = end;
+            element.FindPropertyRelative("id").stringValue = Guid.NewGuid().ToString("N");
         }
     }
     public static class TrackTypeRegistry

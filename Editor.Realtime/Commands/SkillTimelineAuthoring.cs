@@ -36,7 +36,7 @@ namespace ZFramework.GAS.Editor
 
         public void Marker(string id, float time, string label, params SkillAction[] actions)
         {
-            var item = Element(Events, id, time, time);
+            var item = Element(TrackTypeRegistry.Get("markers"), id, time, time);
             item.FindPropertyRelative("key").stringValue = label;
             var list = item.FindPropertyRelative("actions");
             list.ClearArray();
@@ -45,18 +45,14 @@ namespace ZFramework.GAS.Editor
         }
 
         public void Cue(string id, float start, float end, string tag) =>
-            Element(Cues, id, start, end).FindPropertyRelative("cueTag.m_Name").stringValue = tag;
+            Element(TrackTypeRegistry.Get("cueRegions"), id, start, end).FindPropertyRelative("cueTag.m_Name").stringValue = tag;
 
         public void TagWindow(string id, float start, float end, params string[] tags)
         {
-            var list = Element(Windows, id, start, end).FindPropertyRelative("tags");
+            var list = Element(TrackTypeRegistry.Get("tagWindows"), id, start, end).FindPropertyRelative("tags");
             list.arraySize = tags.Length;
             for (int i = 0; i < tags.Length; i++) list.GetArrayElementAtIndex(i).FindPropertyRelative("m_Name").stringValue = tags[i];
         }
-
-        private static readonly EventTrack Events = new();
-        private static readonly CueRegionTrack Cues = new();
-        private static readonly TagWindowTrack Windows = new();
 
         private SerializedProperty Element(ITrackType track, string id, float start, float end)
         {

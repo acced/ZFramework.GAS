@@ -118,17 +118,30 @@ namespace ZFramework.GAS.Editor.Tests
                 writer.TagWindow("window", .2f, -1);
             });
             _doc.Notify(new ChangeSet(_animation, true));
-            using var timeline = new TimelinePanel(_doc); timeline.Rebuild(new ChangeSet(_animation, true));
-            var clip = Asset<TestClip>();
-            timeline.Query<ObjectField>().ToList().Single(field => field.label == "动画片段").value = clip;
-            Assert.AreSame(clip, _animation.Clip); Assert.AreEqual(2, _animation.Duration);
-            Assert.AreEqual(.5f, _animation.Definition.Markers[0].Time, .0001f);
-            Assert.AreEqual(.4f, _animation.Definition.TagWindows[0].Start, .0001f);
-            Assert.AreEqual(-1, _animation.Definition.TagWindows[0].End);
-            Assert.AreEqual(.24f, _animation.BlendIn, .0001f);
-            Undo.PerformUndo();
-            Assert.IsNull(_animation.Clip); Assert.AreEqual(1, _animation.Duration);
-            Assert.AreEqual(.25f, _animation.Definition.Markers[0].Time, .0001f);
+            var host = ScriptableObject.CreateInstance<EditorWindow>();
+            using var timeline = new TimelinePanel(_doc);
+            try
+            {
+                host.Show();
+                host.rootVisualElement.Add(timeline);
+                timeline.Rebuild(new ChangeSet(_animation, true));
+                var clip = Asset<TestClip>();
+                var field = timeline.Query<ObjectField>().ToList().Single(f => f.label == "动画片段");
+                using (var evt = ChangeEvent<Object>.GetPooled(field.value, clip))
+                {
+                    evt.target = field;
+                    field.SendEvent(evt);
+                }
+                Assert.AreSame(clip, _animation.Clip); Assert.AreEqual(2, _animation.Duration);
+                Assert.AreEqual(.5f, _animation.Definition.Markers[0].Time, .0001f);
+                Assert.AreEqual(.4f, _animation.Definition.TagWindows[0].Start, .0001f);
+                Assert.AreEqual(-1, _animation.Definition.TagWindows[0].End);
+                Assert.AreEqual(.24f, _animation.BlendIn, .0001f);
+                Undo.PerformUndo();
+                Assert.IsNull(_animation.Clip); Assert.AreEqual(1, _animation.Duration);
+                Assert.AreEqual(.25f, _animation.Definition.Markers[0].Time, .0001f);
+            }
+            finally { if (host != null) { if (host.rootVisualElement.panel != null) host.Close(); else Object.DestroyImmediate(host); } }
         }
 
         [Test]

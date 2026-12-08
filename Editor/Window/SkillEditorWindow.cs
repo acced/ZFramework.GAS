@@ -35,7 +35,24 @@ namespace ZFramework.GAS.Editor
         private double _lastTime;
         [SerializeField] private List<GameplayAbilityAsset> _history = new();
         [SerializeField] private int _historyIndex = -1;
-        private bool _showSettings, _showMessages, _compactPreview;
+        private enum CenterTab { Graph, Flow, Settings, Messages }
+        private CenterTab _tab, _prevTab;
+        private bool _compactPreview;
+        internal static string WindowDir { get; private set; }
+        internal static StyleSheet LoadStyleSheet(ScriptableObject owner = null)
+        {
+            if (string.IsNullOrEmpty(WindowDir) && owner != null)
+                WindowDir = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(owner)))?.Replace('\\', '/');
+            string dir = !string.IsNullOrEmpty(WindowDir) ? WindowDir + "/" : "Packages/com.acced.zframework.gas/Editor/Window/";
+            return AssetDatabase.LoadAssetAtPath<StyleSheet>(dir + "SkillEditor.uss");
+        }
+        internal static bool IsTextInput(object target)
+        {
+            if (target is TextElement) return true;
+            for (var v = target as VisualElement; v != null; v = v.parent)
+                if (v is TextField || v is FloatField || v is IntegerField) return true;
+            return false;
+        }
         public SkillDocument Document => _doc;
         public int NodeCount => _graph?.NodeCount ?? 0;
         [MenuItem("Window/ZFramework GAS/技能编辑器")]
@@ -61,10 +78,9 @@ namespace ZFramework.GAS.Editor
             // Show may construct the view before Unity dispatches its first CreateGUI callback.
             if (_doc != null && rootVisualElement.Q<SkillGraphView>() != null) return;
             Cleanup(); rootVisualElement.Clear(); rootVisualElement.AddToClassList("gas-editor");
-            string scriptDir = System.IO.Path.GetDirectoryName(AssetDatabase.GetAssetPath(MonoScript.FromScriptableObject(this)))?.Replace('\\', '/');
-            string path = !string.IsNullOrEmpty(scriptDir) ? scriptDir + "/" : "Packages/com.acced.zframework.gas/Editor/Window/";
+            var sheet = LoadStyleSheet(this);
+            string path = !string.IsNullOrEmpty(WindowDir) ? WindowDir + "/" : "Packages/com.acced.zframework.gas/Editor/Window/";
             var tree = AssetDatabase.LoadAssetAtPath<VisualTreeAsset>(path + "SkillEditorWindow.uxml");
-            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>(path + "SkillEditor.uss");
             if (tree != null) tree.CloneTree(rootVisualElement);
             else rootVisualElement.Add(new VisualElement { name = "workspace", style = { flexGrow = 1 } });
             if (sheet != null) rootVisualElement.styleSheets.Add(sheet);
@@ -81,9 +97,9 @@ namespace ZFramework.GAS.Editor
             _center = new VisualElement { style = { flexGrow = 1, minWidth = 300 } }; contentSplit.Add(_center);
             _documents=new Toolbar(); _center.Add(_documents);
             var centerTabs = new Toolbar(); centerTabs.AddToClassList("section-tabs");
-            centerTabs.Add(new ToolbarButton(() => SetSettings(false)) { text = "结构图" });
+            centerTabs.Add(new ToolbarButton(() => ShowCenter(CenterTab.Graph)) { text = "结构图" });
             centerTabs.Add(new ToolbarButton(OpenFlow) { text = "流程" });
-            centerTabs.Add(new ToolbarButton(() => SetSettings(true)) { text = "能力设置" });
+            centerTabs.Add(new ToolbarButton(() => ShowCenter(CenterTab.Settings)) { text = "能力设置" });
             _structureTools = new VisualElement { style = { flexDirection = FlexDirection.Row, minWidth = 0 } };
             centerTabs.Add(_structureTools);
             _structureTools.Add(new ToolbarButton(() => _graph.AutoArrange()) { text = "自动整理" });
@@ -177,19 +193,16 @@ namespace ZFramework.GAS.Editor
             int next = _historyIndex + direction; if (next < 0 || next >= _history.Count) return;
             _historyIndex = next; activeAbility = _history[next]; _doc.Open(activeAbility); SyncToolbar();
         }
-        private void Changed(ChangeSet change) { SyncToolbar(); if (_showSettings && change.Structure) _settings.Rebuild(); UpdateStatus(); ApplyRuntime(RuntimeDebugSession.Current); }
+        private void Changed(ChangeSet change) { SyncToolbar(); if (_tab == CenterTab.Settings && change.Structure) _settings.Rebuild(); UpdateStatus(); ApplyRuntime(RuntimeDebugSession.Current); }
         private void SyncToolbar()
         {
-            if(_documents!=null)
+            if (_doc.Root != null && !openTabs.Contains(_doc.Root)) openTabs.Add(_doc.Root);
+            _documents.Clear(); openTabs.RemoveAll(x => x == null);
+            foreach (var asset in openTabs) { var tab = new ToolbarButton(() => Show(asset)) { text = asset.name }; tab.SetEnabled(asset != _doc.Root); _documents.Add(tab); }
+            if (_doc.Root != null)
             {
-                if(_doc.Root!=null && !openTabs.Contains(_doc.Root))openTabs.Add(_doc.Root);
-                _documents.Clear();openTabs.RemoveAll(x=>x==null);
-                foreach(var asset in openTabs){var tab=new ToolbarButton(()=>Show(asset)){text=asset.name};tab.SetEnabled(asset!=_doc.Root);_documents.Add(tab);}
-                if(_doc.Root!=null)
-                {
-                    _documents.Add(new ToolbarButton(()=>{var asset=_doc.Root;openTabs.Remove(asset);Show(openTabs.Count>0?openTabs[openTabs.Count-1]:null);}){text="×",tooltip="关闭当前文档"});
-                    _documents.Add(new ToolbarButton(() => { var window = CreateInstance<SkillEditorWindow>(); window.minSize = new Vector2(780, 520); window.Show(); window.Show(_doc.Root); }) { text = "并排查看", tooltip = "打开独立窗口，可拖至另一侧停靠" });
-                }
+                _documents.Add(new ToolbarButton(() => { var asset = _doc.Root; openTabs.Remove(asset); Show(openTabs.Count > 0 ? openTabs[openTabs.Count - 1] : null); }) { text = "×", tooltip = "关闭当前文档" });
+                _documents.Add(new ToolbarButton(() => { var window = CreateInstance<SkillEditorWindow>(); window.minSize = new Vector2(780, 520); window.Show(); window.Show(_doc.Root); }) { text = "并排查看", tooltip = "打开独立窗口，可拖至另一侧停靠" });
             }
             _rootField.SetValueWithoutNotify(_doc.Root);
             _breadcrumb.text = _doc.Root != null ? AssetDatabase.GetAssetPath(_doc.Root).Replace("Assets/", "技能 / ").Replace("/", " / ") : "GAS  /  技能工作台";
@@ -198,7 +211,6 @@ namespace ZFramework.GAS.Editor
         }
         private void ValidationChanged()
         {
-            if (_doc == null || _counts == null || _status == null) return;
             int errors = _validation.Issues.Count(i => i.Severity == IssueSeverity.Error), warnings = _validation.Issues.Count(i => i.Severity == IssueSeverity.Warning);
             _counts.text = $"✕ {errors}   ! {warnings}"; _counts.EnableInClassList("has-errors", errors > 0);
             _graph.ApplyIssues(_validation.Issues); UpdateStatus();
@@ -211,29 +223,20 @@ namespace ZFramework.GAS.Editor
             _status.tooltip = issue?.Message ?? ("Ctrl+S 保存 · 结构图 Space 添加节点" + (_presentation != null ? " · 时间轴 M 添加事件" : ""));
         }
         private void Feedback(string text) => ShowNotification(new GUIContent(text), 2);
-        private void OpenFlow()
+        private void ShowCenter(CenterTab tab)
         {
-            SetSettings(false); _structureTools.style.display = DisplayStyle.None;
-            _graph.style.display = DisplayStyle.None; _flow.style.display = DisplayStyle.Flex; _flow.OpenSelection();
+            if (tab != CenterTab.Messages) _prevTab = tab;
+            _tab = tab;
+            _graph.style.display = _structureTools.style.display = tab == CenterTab.Graph ? DisplayStyle.Flex : DisplayStyle.None;
+            _flow.style.display = tab == CenterTab.Flow ? DisplayStyle.Flex : DisplayStyle.None;
+            _settings.style.display = tab == CenterTab.Settings ? DisplayStyle.Flex : DisplayStyle.None;
+            _messagesHost.style.display = tab == CenterTab.Messages ? DisplayStyle.Flex : DisplayStyle.None;
+            if (tab == CenterTab.Flow) _flow.OpenSelection();
+            else if (tab == CenterTab.Settings) _settings.Rebuild();
         }
-        private void SetSettings(bool show)
-        {
-            _flow.style.display = DisplayStyle.None;
-            _showSettings = show; _showMessages = false; _messagesHost.style.display = DisplayStyle.None;
-            _graph.style.display = show ? DisplayStyle.None : DisplayStyle.Flex; _settings.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
-            _structureTools.style.display = _graph.style.display;
-            if (show) _settings.Rebuild();
-        }
-        public void ShowAbilitySettings() => SetSettings(true);
-        private void ToggleMessages()
-        {
-            _flow.style.display = DisplayStyle.None;
-            _showMessages = !_showMessages;
-            _graph.style.display = _showMessages || _showSettings ? DisplayStyle.None : DisplayStyle.Flex;
-            _structureTools.style.display = _graph.style.display;
-            _settings.style.display = !_showMessages && _showSettings ? DisplayStyle.Flex : DisplayStyle.None;
-            _messagesHost.style.display = _showMessages ? DisplayStyle.Flex : DisplayStyle.None;
-        }
+        private void OpenFlow() => ShowCenter(CenterTab.Flow);
+        public void ShowAbilitySettings() => ShowCenter(CenterTab.Settings);
+        private void ToggleMessages() => ShowCenter(_tab == CenterTab.Messages ? (_prevTab == CenterTab.Flow ? CenterTab.Graph : _prevTab) : CenterTab.Messages);
         private void Responsive()
         {
             if (_rightTabs == null) return;
@@ -270,7 +273,6 @@ namespace ZFramework.GAS.Editor
             _doc?.Playback.Tick(delta, _doc.PlaybackDuration);
         }
         private void OnFocus() { if (_doc != null && !EditorApplication.isCompiling) _doc.RefreshIfChanged(); }
-        public bool FollowingRuntime => _followingRuntime;
         public void SetFollowRuntime(bool enabled)
         {
             _followingRuntime = enabled;
@@ -324,10 +326,9 @@ namespace ZFramework.GAS.Editor
         private static void NewShortcut(ShortcutArguments args) => ((SkillEditorWindow)args.context).NewSkill();
         [Shortcut("GAS/搜索技能", typeof(SkillEditorWindow), KeyCode.F, ShortcutModifiers.Action)]
         private static void FindShortcut(ShortcutArguments args) => ((SkillEditorWindow)args.context).FocusSearch();
-        private bool FlowVisible => _flow?.style.display.value==DisplayStyle.Flex;
-        private bool GraphVisible => _graph!=null && _graph.style.display.value!=DisplayStyle.None;
-        private bool EditingText => rootVisualElement.focusController?.focusedElement is VisualElement v &&
-            (v is TextElement || v is TextField || v.GetFirstAncestorOfType<TextField>()!=null);
+        private bool FlowVisible => _tab == CenterTab.Flow;
+        private bool GraphVisible => _tab == CenterTab.Graph && _graph != null;
+        private bool EditingText => IsTextInput(rootVisualElement.focusController?.focusedElement);
         [Shortcut("GAS/切换动作断点",typeof(SkillEditorWindow),KeyCode.F9)]
         private static void Breakpoint(ShortcutArguments args)
         {var w=(SkillEditorWindow)args.context;if(w.FlowVisible)w._flow.ToggleBreakpoint();

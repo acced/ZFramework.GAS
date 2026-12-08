@@ -30,4 +30,4 @@ jobs:
         run: dotnet build Tests~/Core/Core.csproj -c Release -m:1 /nodeReuse:false -p:UseSharedCompilation=false
       - name: Run lifecycle and allocation regressions
         working-directory: ZFramework.GAS
-        run: dotnet .build~/tests/bin/Release/net8.0/Core.dll
+        run: dotnet .build~/tests/bin/Release/net8.0/ZFramework.GAS.Core.Tests.dll

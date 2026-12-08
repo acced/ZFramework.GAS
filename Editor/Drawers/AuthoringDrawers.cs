@@ -84,17 +84,6 @@ namespace ZFramework.GAS.Editor
             MagnitudeKind.AttributeScaled => new[] { "captureFrom", "captureAttributeId", "coefficient", "constant" },
             _ => Array.Empty<string>()
         };
-        public override float GetPropertyHeight(SerializedProperty p, GUIContent label)
-            => (EditorGUIUtility.singleLineHeight + 2) * 2 + Fields((MagnitudeKind)p.FindPropertyRelative("kind").intValue).Sum(path => EditorGUI.GetPropertyHeight(p.FindPropertyRelative(path), true) + 2);
-        public override void OnGUI(Rect rect, SerializedProperty p, GUIContent label)
-        {
-            float h = EditorGUIUtility.singleLineHeight; rect.height = h;
-            EditorGUI.LabelField(rect, "数值：" + Summary(p)); rect.y += h + 2;
-            EditorGUI.PropertyField(rect, p.FindPropertyRelative("kind"), new GUIContent("来源")); rect.y += h + 2;
-            var kind = (MagnitudeKind)p.FindPropertyRelative("kind").intValue;
-            foreach (var path in Fields(kind))
-            { var child = p.FindPropertyRelative(path); rect.height = EditorGUI.GetPropertyHeight(child, true); EditorGUI.PropertyField(rect, child, true); rect.y += rect.height + 2; }
-        }
     }
     [CustomPropertyDrawer(typeof(ModifierAsset))]
     public sealed class ModifierDrawer : PropertyDrawer
@@ -113,14 +102,6 @@ namespace ZFramework.GAS.Editor
             var fold = new Foldout { text = Summary(p), value = true };
             foreach (string name in new[] { "targetAttributeId", "operation", "magnitude" }) fold.Add(new PropertyField(p.FindPropertyRelative(name)));
             fold.RegisterCallback<SerializedPropertyChangeEvent>(_ => fold.text = Summary(p)); return fold;
-        }
-        public override float GetPropertyHeight(SerializedProperty p, GUIContent label)
-            => EditorGUIUtility.singleLineHeight * 3 + 8 + EditorGUI.GetPropertyHeight(p.FindPropertyRelative("magnitude"));
-        public override void OnGUI(Rect rect, SerializedProperty p, GUIContent label)
-        {
-            float h = EditorGUIUtility.singleLineHeight; rect.height = h; EditorGUI.LabelField(rect, Summary(p)); rect.y += h + 2;
-            foreach (var field in new[] { "targetAttributeId", "operation", "magnitude" })
-            { var child = p.FindPropertyRelative(field); rect.height = EditorGUI.GetPropertyHeight(child); EditorGUI.PropertyField(rect, child, true); rect.y += rect.height + 2; }
         }
     }
     [CustomPropertyDrawer(typeof(SkillAction), true)]
@@ -160,7 +141,7 @@ namespace ZFramework.GAS.Editor
                 content.Clear(); var iterator = property.Copy(); var end = iterator.GetEndProperty();
                 if (!iterator.NextVisible(true)) return;
                 while (!SerializedProperty.EqualContents(iterator, end))
-                { var field = new PropertyField(iterator.Copy()); content.Add(field); field.BindProperty(iterator.Copy()); if (!iterator.NextVisible(false)) break; }
+                { var copy = iterator.Copy(); var field = new PropertyField(copy); content.Add(field); field.BindProperty(copy); if (!iterator.NextVisible(false)) break; }
             }
             Fields();
             popup.RegisterValueChangedCallback(e =>

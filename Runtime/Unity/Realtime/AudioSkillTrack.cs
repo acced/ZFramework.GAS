@@ -61,7 +61,7 @@ namespace ZFramework.GAS.Unity
                 var sound = (_context.Services.Get<ISkillAudioService>() ?? DefaultSkillAudioService.Instance)
                     .Play(_clip, _context.Position, _volume, _spatial, _loop, _context.Services.Scene);
                 if (_context.IsCastActive && _context.Version == version) _sound = sound;
-                else sound.Dispose();
+                else sound?.Dispose();
             }
             public void Sample(float localTime, float normalizedTime) { }
             public void Exit() { var sound = _sound; _sound = null; sound?.Dispose(); }

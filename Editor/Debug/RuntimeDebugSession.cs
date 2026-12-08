@@ -58,7 +58,7 @@ namespace ZFramework.GAS.Editor
             var labels = new Dictionary<MonoBehaviour, string>();
             foreach (var component in UnityEngine.Object.FindObjectsByType<MonoBehaviour>(FindObjectsInactive.Include, FindObjectsSortMode.None))
             {
-                if (component == null || component is not IAbilitySystemProvider provider ||
+                if (component is not IAbilitySystemProvider provider ||
                     !component.gameObject.scene.IsValid() || !component.gameObject.scene.isLoaded ||
                     EditorUtility.IsPersistent(component) || (component.hideFlags & HideFlags.DontSave) != 0) continue;
                 Units.Add(component);

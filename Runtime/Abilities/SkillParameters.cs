@@ -51,7 +51,7 @@ namespace ZFramework.GAS
     public sealed class SkillParameterValues
     {
         private readonly Dictionary<string, SkillParameterValue> _values;
-        public static readonly SkillParameterValues Empty = new(new Dictionary<string, SkillParameterValue>(0, StringComparer.Ordinal), true);
+        public static readonly SkillParameterValues Empty = WrapOwned(new Dictionary<string, SkillParameterValue>(0, StringComparer.Ordinal));
 
         public SkillParameterValues(IEnumerable<KeyValuePair<string, SkillParameterValue>> values)
         {
@@ -59,8 +59,8 @@ namespace ZFramework.GAS
             if (values != null) foreach (var pair in values) _values.Add(pair.Key, pair.Value);
         }
 
-        internal SkillParameterValues(Dictionary<string, SkillParameterValue> ownedValues, bool takeOwnership)
-            => _values = takeOwnership ? ownedValues : new Dictionary<string, SkillParameterValue>(ownedValues, StringComparer.Ordinal);
+        private SkillParameterValues(Dictionary<string, SkillParameterValue> ownedValues) => _values = ownedValues;
+        internal static SkillParameterValues WrapOwned(Dictionary<string, SkillParameterValue> ownedValues) => new(ownedValues);
 
         public int Count => _values.Count;
         public bool TryGet(string id, out SkillParameterValue value) => _values.TryGetValue(id, out value);

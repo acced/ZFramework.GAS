@@ -33,9 +33,11 @@ namespace ZFramework.GAS.Editor
             return clip != null && Editors.TryGetValue(clip.GetType(), out editor);
         }
 
-        internal static float GetDuration(Object clip)
+        internal static float GetDuration(Object clip) => GetDuration(clip, out _);
+
+        internal static float GetDuration(Object clip, out IAnimationClipEditor editor)
         {
-            if (!TryGet(clip, out var editor))
+            if (!TryGet(clip, out editor))
                 throw new ArgumentException("不支持该动画资源，请安装对应的动画适配包。", nameof(clip));
             float duration = editor.Duration(clip);
             if (!float.IsFinite(duration) || duration < 0)

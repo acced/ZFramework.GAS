@@ -5,15 +5,15 @@ namespace ZFramework.GAS
 {
     public readonly struct ActiveGameplayEffectHandle : IEquatable<ActiveGameplayEffectHandle>
     {
-        private readonly long _value;
-        internal ActiveGameplayEffectHandle(long value) => _value = value;
-        public bool IsValid => _value != 0;
-        public bool Equals(ActiveGameplayEffectHandle other) => _value == other._value;
-        public override bool Equals(object obj) => obj is ActiveGameplayEffectHandle other && Equals(other);
-        public override int GetHashCode() => _value.GetHashCode();
-        public override string ToString() => _value.ToString(CultureInfo.InvariantCulture);
-        public static bool operator ==(ActiveGameplayEffectHandle left, ActiveGameplayEffectHandle right) => left.Equals(right);
-        public static bool operator !=(ActiveGameplayEffectHandle left, ActiveGameplayEffectHandle right) => !left.Equals(right);
+        internal readonly long Value;
+        internal ActiveGameplayEffectHandle(long value) => Value = value;
+        public bool IsValid => Value != 0;
+        public bool Equals(ActiveGameplayEffectHandle other) => Value == other.Value;
+        public override bool Equals(object obj) => obj is ActiveGameplayEffectHandle other && Value == other.Value;
+        public override int GetHashCode() => Value.GetHashCode();
+        public override string ToString() => Value.ToString(CultureInfo.InvariantCulture);
+        public static bool operator ==(ActiveGameplayEffectHandle left, ActiveGameplayEffectHandle right) => left.Value == right.Value;
+        public static bool operator !=(ActiveGameplayEffectHandle left, ActiveGameplayEffectHandle right) => left.Value != right.Value;
     }
 
     public readonly struct ActiveGameplayEffectInfo
@@ -37,11 +37,12 @@ namespace ZFramework.GAS
         internal ActiveGameplayEffectHandle Handle;
         internal GameplayEffectDefinition Definition;
         internal object Source;
-        internal int StackCount, ModifierAttributeCount, GrantedTagCount;
+        internal int Slot, TickSlot, StackCount, StackVersion, ModifierAttributeCount, GrantedTagCount, TagBucketCount, LastStamp;
         internal float ElapsedTime, PeriodTimer, ResolvedPeriod, ResolvedDuration;
         internal GameplayEffectSpec Spec;
         internal float[] ResolvedMagnitudes;
         internal GameplayAttribute[] ModifierAttributes;
+        internal int[] TagBucketKeys, TagBucketSlots;
         internal bool HasOngoingModifiers, PendingRemove, FullyDetached;
 
         internal float RemainingTime => Definition.DurationPolicy == EffectDurationPolicy.Duration
@@ -52,8 +53,9 @@ namespace ZFramework.GAS
         {
             Handle = handle; Definition = definition; Source = source;
             ResolvedPeriod = resolvedPeriod; ResolvedDuration = resolvedDuration;
-            StackCount = 1; ElapsedTime = PeriodTimer = 0f;
-            ModifierAttributeCount = GrantedTagCount = 0;
+            Slot = TickSlot = -1;
+            StackCount = 1; StackVersion = 0; ElapsedTime = PeriodTimer = 0f;
+            ModifierAttributeCount = GrantedTagCount = TagBucketCount = LastStamp = 0;
             HasOngoingModifiers = PendingRemove = FullyDetached = false;
         }
 
@@ -61,6 +63,8 @@ namespace ZFramework.GAS
         {
             Handle = default; Definition = null; Source = null; Spec = default;
             HasOngoingModifiers = false;
+            Slot = TickSlot = -1;
+            StackVersion = TagBucketCount = LastStamp = 0;
             if (ModifierAttributes != null && ModifierAttributeCount > 0)
                 Array.Clear(ModifierAttributes, 0, ModifierAttributeCount);
             ModifierAttributeCount = 0;

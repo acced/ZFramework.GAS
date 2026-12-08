@@ -40,6 +40,7 @@ internal static class Program
         ArchitectureRegressionTests.Run();
         RefactorRegressionTests.Run();
         ExecutionProperties.Run();
+        HistoricBugPropertyTests.Run();
         HotPath();
     }
 

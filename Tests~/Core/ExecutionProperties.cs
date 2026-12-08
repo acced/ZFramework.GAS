@@ -84,20 +84,22 @@ internal static class ExecutionProperties
     {
         foreach (bool sameHost in new[] { true, false })
         foreach (bool inTick in new[] { true, false })
+        foreach (bool viaCancel in new[] { false, true })
         {
             var a = new GameplayTaskHost(); var b = sameHost ? a : new GameplayTaskHost();
             int ticks = 0;
             var task = new Probe(); task.Step = () => ticks++;
             task.End = () => { task.End = null; b.Start(null, task); };
             a.Start(null, task);
-            if (inTick) { task.Step = () => { task.Step = () => ticks++; task.Done(); }; a.Tick(1); }
-            else task.Done();
+            void Finish() { if (viaCancel) a.Cancel(task); else task.Done(); }
+            if (inTick) { task.Step = () => { task.Step = () => ticks++; Finish(); }; a.Tick(1); }
+            else Finish();
             if (b.Count != 1 || (!sameHost && (a.Count != 0 || a.Cancel(task))))
-                throw new Exception($"A completed run retained the new registration: sameHost={sameHost}, inTick={inTick}");
+                throw new Exception($"A completed run retained the new registration: sameHost={sameHost}, inTick={inTick}, viaCancel={viaCancel}");
             b.Tick(1);
             if (ticks != 1) throw new Exception("New run must advance exactly once");
         }
-        Console.WriteLine("PASS RestartTransfersRegistration (same/cross host, during/between frames)");
+        Console.WriteLine("PASS RestartTransfersRegistration (8 combos: same/cross host, in/between tick, complete/cancel)");
     }
 
     // Integer quarter-seconds have exact binary representations. Compare every prefix to the integer model.
@@ -185,15 +187,24 @@ internal static class ExecutionProperties
                 }
                 foreach (var spec in abilities)
                 {
-                    int count = 0, members = 0; bool foundFirst = false;
+                    int count = 0;
+                    var expectedMembers = new List<GameplayAbilityTask>();
                     for (int i = 0; i < owner.ActiveTaskCount; i++)
                     {
                         var registered = owner.GetActiveTask(i);
-                        if (registered.Ability == spec) members++;
-                        if (registered == spec.FirstRegisteredTask && registered.Ability == spec) foundFirst = true;
+                        if (registered.Ability == spec) expectedMembers.Add(registered);
                         if (registered.IsActive && registered.Ability == spec && registered.ActivationVersion == spec.ActivationVersion) count++;
                     }
-                    if (count != spec.ActiveOwnedTasks || members != spec.RegisteredTasks || (spec.FirstRegisteredTask != null && !foundFirst))
+                    var linked = new List<GameplayAbilityTask>();
+                    GameplayAbilityTask prev = null;
+                    for (var cur = spec.TaskHead; cur != null; prev = cur, cur = cur.NextInAbility)
+                    {
+                        if (cur.PrevInAbility != prev) throw new Exception($"dll prev link: seed={seed}, step={step}");
+                        linked.Add(cur);
+                        if (linked.Count > expectedMembers.Count) throw new Exception($"dll cycle: seed={seed}, step={step}");
+                    }
+                    if (prev != spec.TaskTail || count != spec.ActiveOwnedTasks || expectedMembers.Count != spec.RegisteredTasks ||
+                        !System.Linq.Enumerable.SequenceEqual(expectedMembers, linked))
                         throw new Exception($"lifetime: seed={seed}, step={step}");
                 }
             }
@@ -236,7 +247,15 @@ internal static class ExecutionProperties
             int expected = (script & 2) == 0 ? 0 : ((script & 4) == 0 ? 1 : 2);
             if (added != expected || victims != 0) throw new Exception($"publish: script={script}, cue={cue}");
         }
-        Console.WriteLine("PASS ReentrantSubscriptions (32 exhaustive dispatch scripts)");
+        // Received fires BEFORE the scoped snapshot is taken.
+        var ch = new GameplayEventChannel();
+        int lateScoped = 0, removedScoped = 0;
+        Action<GameplayEvent> doomed = _ => removedScoped++;
+        ch.Subscribe("Cue.Hit", doomed);
+        ch.Received += _ => { ch.Unsubscribe("Cue.Hit", doomed); ch.Subscribe("Cue.Hit.Fire", _ => lateScoped++); };
+        ch.Send(new GameplayEvent("Cue.Hit.Fire", null, default));
+        if (lateScoped != 1 || removedScoped != 0) throw new Exception("Received must precede scoped snapshot");
+        Console.WriteLine("PASS ReentrantSubscriptions (32 exhaustive dispatch scripts + Received-before-scoped)");
     }
 
     private sealed class AlternatingCost : IEffectCalculation

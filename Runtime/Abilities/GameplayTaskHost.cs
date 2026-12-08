@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 
 namespace ZFramework.GAS
 {
@@ -7,21 +6,25 @@ namespace ZFramework.GAS
     public sealed class GameplayTaskHost
     {
         // During a traversal slots never move or get reused. New runs append past its initial boundary.
-        private readonly List<GameplayAbilityTask> _slots = new();
+        private GameplayAbilityTask[] _slots = Array.Empty<GameplayAbilityTask>();
+        private int _slotCount, _visits;
         internal readonly bool OwnsAbilityTasks;
+        internal bool NeedsIdleSweep;
+        private bool _clearing, _ticking;
+
         public GameplayTaskHost() { }
         internal GameplayTaskHost(bool ownsAbilityTasks) => OwnsAbilityTasks = ownsAbilityTasks;
-        private int _visits;
-        private bool _clearing, _ticking;
         public GameplayAbilityTask CurrentTask { get; internal set; }
         public int Count { get; private set; }
+
         public GameplayAbilityTask this[int index]
         {
             get
             {
-                if (Count == _slots.Count) return _slots[index];
                 if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
-                foreach (var task in _slots) if (task != null && index-- == 0) return task;
+                if (Count == _slotCount) return _slots[index];
+                for (int i = 0; i < _slotCount; i++)
+                    if (_slots[i] is { } task && index-- == 0) return task;
                 throw new InvalidOperationException("Inconsistent task count.");
             }
         }
@@ -36,11 +39,23 @@ namespace ZFramework.GAS
             if (task.IsActive) throw new InvalidOperationException("Task already has a host.");
             task.Host?.Unlink(task); // Completed during a callback; its old slot may still be pending cleanup.
             task.Host = this;
-            task.Slot = _slots.Count;
-            _slots.Add(task);
+            if (_slotCount == _slots.Length)
+            {
+                if (_visits == 0 && _slotCount > 0 && Count * 4 <= _slotCount * 3) Compact();
+                else Array.Resize(ref _slots, _slotCount == 0 ? 4 : _slotCount * 2);
+            }
+            task.Slot = _slotCount;
+            _slots[_slotCount++] = task;
             Count++;
-            // A cast's lifetime task is normally registered first and is the last one to end.
-            if (OwnsAbilityTasks && origin.RegisteredTasks++ == 0) origin.FirstRegisteredTask = task;
+            if (OwnsAbilityTasks)
+            {
+                var tail = origin.TaskTail;
+                task.PrevInAbility = tail;
+                task.NextInAbility = null;
+                if (tail != null) tail.NextInAbility = task; else origin.TaskHead = task;
+                origin.TaskTail = task;
+                origin.RegisteredTasks++;
+            }
             CurrentTask = task;
             task.Begin(origin, activationVersion);
         }
@@ -53,13 +68,32 @@ namespace ZFramework.GAS
             _visits++;
             try
             {
-                for (int i = _slots.Count - 1; i >= 0; i--)
+                if (OwnsAbilityTasks)
                 {
-                    var task = _slots[i];
-                    if (task == null) continue;
-                    CurrentTask = task;
-                    task.Advance(deltaTime);
-                    if (!task.IsActive && _slots[i] != null) Unlink(task);
+                    for (int i = _slotCount - 1; i >= 0; i--)
+                    {
+                        var task = _slots[i];
+                        if (task == null) continue;
+                        GameplayAbilitySpec ability = task.Ability;
+                        int version = task.ActivationVersion;
+                        CurrentTask = task;
+                        task.Advance(deltaTime);
+                        if (!task.IsActive && _slots[i] != null) Unlink(task);
+                        if (ability.AutoEndWhenIdle && ability.IsActive &&
+                            ability.ActiveOwnedTasks == 0 && ability.ActivationVersion == version)
+                            ability.Owner.EndAbility(ability);
+                    }
+                }
+                else
+                {
+                    for (int i = _slotCount - 1; i >= 0; i--)
+                    {
+                        var task = _slots[i];
+                        if (task == null) continue;
+                        CurrentTask = task;
+                        task.Advance(deltaTime);
+                        if (!task.IsActive && _slots[i] != null) { task.Host = null; Count--; _slots[i] = null; }
+                    }
                 }
                 CurrentTask = null;
             }
@@ -71,39 +105,57 @@ namespace ZFramework.GAS
             if (OwnsAbilityTasks)
             {
                 var origin = task.Ability;
+                var prev = task.PrevInAbility;
+                var next = task.NextInAbility;
+                if (prev != null) prev.NextInAbility = next; else origin.TaskHead = next;
+                if (next != null) next.PrevInAbility = prev; else origin.TaskTail = prev;
+                task.PrevInAbility = task.NextInAbility = null;
                 origin.RegisteredTasks--;
-                if (ReferenceEquals(origin.FirstRegisteredTask, task)) origin.FirstRegisteredTask = null;
+                MarkIdleIfNeeded(origin);
             }
             task.Host = null;
             Count--;
-            if (_visits == 0 && task.Slot == _slots.Count - 1) _slots.RemoveAt(task.Slot);
-            else
-            {
-                _slots[task.Slot] = null;
-                if (_visits == 0) Compact();
-            }
+            int slot = task.Slot;
+            _slots[slot] = null;
+            if (_visits == 0) TrimOrCompact();
         }
 
-        private void EndVisit() { if (--_visits == 0 && Count != _slots.Count) Compact(); }
+        private void EndVisit() { if (--_visits == 0 && Count != _slotCount) TrimOrCompact(); }
+
+        private void TrimOrCompact()
+        {
+            if (Count == 0) { _slotCount = 0; return; }
+            while (_slots[_slotCount - 1] == null) _slotCount--;
+            if (Count * 2 <= _slotCount) Compact();
+        }
 
         private void Compact()
         {
-            if (Count == 0) { _slots.Clear(); return; }
+            if (Count == 0) { _slotCount = 0; return; }
             int write = 0;
-            for (int i = 0; i < _slots.Count; i++)
+            for (int i = 0; i < _slotCount; i++)
                 if (_slots[i] is { } t)
                 {
                     if (write != i) _slots[write] = t;
                     t.Slot = write++;
                 }
-            _slots.RemoveRange(write, _slots.Count - write);
+            Array.Clear(_slots, write, _slotCount - write);
+            _slotCount = write;
+        }
+
+        private void MarkIdleIfNeeded(GameplayAbilitySpec origin)
+        {
+            if (origin.AutoEndWhenIdle && origin.IsActive && origin.ActiveOwnedTasks == 0)
+                NeedsIdleSweep = true;
         }
 
         public bool Cancel(GameplayAbilityTask task)
         {
             if (task?.Host != this) return false;
+            GameplayAbilitySpec origin = OwnsAbilityTasks ? task.Ability : null;
             Unlink(task);
             task.CancelInternal();
+            if (origin != null) MarkIdleIfNeeded(origin);
             return true;
         }
 
@@ -112,16 +164,28 @@ namespace ZFramework.GAS
             if (ability != null && OwnsAbilityTasks)
             {
                 if (ability.RegisteredTasks == 0) return;
-                if (ability.RegisteredTasks == 1 && ability.FirstRegisteredTask is { } only)
+                _visits++;
+                try
                 {
-                    if (only.ActivationVersion == activationVersion) Cancel(only);
-                    return;
+                    for (var t = ability.TaskTail; t != null;)
+                    {
+                        var prev = t.PrevInAbility;
+                        if (t.ActivationVersion == activationVersion)
+                        {
+                            Cancel(t);
+                            if (prev != null && (prev.Host != this || !ReferenceEquals(prev.Ability, ability)))
+                            { t = ability.TaskTail; continue; }
+                        }
+                        t = prev;
+                    }
                 }
+                finally { EndVisit(); }
+                return;
             }
             _visits++;
             try
             {
-                for (int i = _slots.Count - 1; i >= 0; i--)
+                for (int i = _slotCount - 1; i >= 0; i--)
                     if (_slots[i] is { } t && (ability == null ||
                         (ReferenceEquals(t.Ability, ability) && t.ActivationVersion == activationVersion))) Cancel(t);
             }
@@ -132,7 +196,7 @@ namespace ZFramework.GAS
         {
             if (_clearing) return;
             _clearing = true;
-            try { Cancel(null, 0); CurrentTask = null; }
+            try { Cancel(null, 0); CurrentTask = null; NeedsIdleSweep = false; }
             finally { _clearing = false; }
         }
     }

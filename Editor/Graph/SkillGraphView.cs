@@ -190,11 +190,6 @@ namespace ZFramework.GAS.Editor
                 if (edge.userData is AssetLink link)
                     edge.selected = link.Parent == _doc.Selection.Asset && link.Port.ElementId == _doc.Selection.ElementId && link.Port.Kind is PortKind.Marker or PortKind.TimelineEffect;
         }
-        public void FocusAsset(Object asset)
-        {
-            if (asset is ScriptableObject so && _nodes.TryGetValue(so, out var node))
-            { ClearSelection(); AddToSelection(node); FrameSelection(); }
-        }
         public void ApplyIssues(IReadOnlyList<Issue> issues)
         { foreach (var pair in _nodes) pair.Value.SetIssues(issues.Where(i => i.Asset == pair.Key).ToArray()); }
         public void SetLive(IReadOnlyCollection<ScriptableObject> assets)
@@ -287,13 +282,14 @@ namespace ZFramework.GAS.Editor
         {
             var levels = new Dictionary<ScriptableObject, int>();
             if (_root != null) levels[_root] = 0;
+            var links = _doc.Assets.SelectMany(PortRules.Links).ToArray();
+            var byParent = links.ToLookup(l => l.Parent);
             // Longest path layering with a bounded relaxation also tolerates malformed cyclic assets.
             for (int pass = 0; pass < 8; pass++)
                 foreach (var asset in _doc.Assets)
                     if (levels.TryGetValue(asset, out int depth))
-                        foreach (var link in PortRules.Links(asset))
+                        foreach (var link in byParent[asset])
                             if (link.Child != _root && depth < 7 && (!levels.TryGetValue(link.Child, out int old) || old < depth + 1)) levels[link.Child] = depth + 1;
-            var links = _doc.Assets.SelectMany(PortRules.Links).ToArray();
             float x = 40;
             foreach (var column in _doc.Assets.GroupBy(a => levels.TryGetValue(a, out var level) ? level : 1).OrderBy(g => g.Key))
             {
@@ -307,7 +303,7 @@ namespace ZFramework.GAS.Editor
         }
         private void OnKey(KeyDownEvent e)
         {
-            if (e.target is TextField || e.target is TextElement || (e.target is VisualElement ve && ve.GetFirstAncestorOfType<TextField>() != null)) return;
+            if (SkillEditorWindow.IsTextInput(e.target)) return;
             if (e.keyCode == KeyCode.Space) { Search(GUIUtility.GUIToScreenPoint(_mouse)); e.StopPropagation(); }
             else if (e.keyCode == KeyCode.A && !e.actionKey) { FrameAll(); e.StopPropagation(); }
             else if (e.actionKey && e.keyCode == KeyCode.C) { _clipboard = selection.OfType<SkillNode>().Select(n => n.Asset).Where(a => a != _doc.Root).ToArray(); e.StopPropagation(); }
@@ -532,25 +528,26 @@ namespace ZFramework.GAS.Editor
             EnableInClassList("invalid-node", errors > 0);
         }
     }
-    internal sealed class SkillPort : Port
+    internal sealed class SkillPort : Port, IEdgeConnectorListener
     {
+        private readonly SkillGraphView _graph;
+        private readonly SkillDocument _doc;
         public SkillPort(Direction direction, Capacity capacity, Type type, SkillGraphView graph, SkillDocument doc)
             : base(Orientation.Horizontal, direction, capacity, type)
-        { m_EdgeConnector = new EdgeConnector<Edge>(new Connector(graph, doc)); this.AddManipulator(m_EdgeConnector); }
-        private sealed class Connector : IEdgeConnectorListener
         {
-            private readonly SkillGraphView _graph; private readonly SkillDocument _doc;
-            public Connector(SkillGraphView graph, SkillDocument doc) { _graph = graph; _doc = doc; }
-            public void OnDropOutsidePort(Edge edge, Vector2 position)
-            {
-                if (edge.output?.node is SkillNode from && edge.output.userData is PortId id)
-                    _graph.Search(GUIUtility.GUIToScreenPoint(position), from.Asset, id);
-            }
-            public void OnDrop(GraphView graphView, Edge edge)
-            {
-                if (edge.output?.node is SkillNode from && edge.input?.node is SkillNode to && edge.output.userData is PortId id)
-                    PortRules.Attach(_doc, from.Asset, id, to.Asset);
-            }
+            _graph = graph; _doc = doc;
+            m_EdgeConnector = new EdgeConnector<Edge>(this);
+            this.AddManipulator(m_EdgeConnector);
+        }
+        public void OnDropOutsidePort(Edge edge, Vector2 position)
+        {
+            if (edge.output?.node is SkillNode from && edge.output.userData is PortId id)
+                _graph.Search(GUIUtility.GUIToScreenPoint(position), from.Asset, id);
+        }
+        public void OnDrop(GraphView graphView, Edge edge)
+        {
+            if (edge.output?.node is SkillNode from && edge.input?.node is SkillNode to && edge.output.userData is PortId id)
+                PortRules.Attach(_doc, from.Asset, id, to.Asset);
         }
     }
 }

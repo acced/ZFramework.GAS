@@ -176,6 +176,7 @@ namespace ZFramework.GAS.Unity
         public static SkillActionDefinition FromDefinition(string id, GameplayEffectDefinition effect, TargetQueryDefinition query)
             => new DelegateSkillAction(id, "施加效果", ctx =>
             {
+                if (ctx.TryResolveSingleTarget(query, out var single)) { single?.Effects.Apply(ctx.Effect(effect)); return; }
                 using var hits = ctx.QueryTargets(query);
                 for (int i = 0; i < hits.Count && ctx.CanContinue; i++)
                     if (hits.IsCurrent(i)) hits.Units[i].Effects.Apply(ctx.Effect(effect));
@@ -262,6 +263,7 @@ namespace ZFramework.GAS.Unity
                 System.Numerics.Vector3? pos = null;
                 if (located) { Vector3 p = ctx.OriginAt(origin); pos = new System.Numerics.Vector3(p.x, p.y, p.z); }
                 var msg = new GameplayEvent(eventTag, ctx.SourceIdentity, SkillParameterValue.FromNumber(kind, number.Resolve(ctx.Values)), ctx.Values, pos);
+                if (ctx.TryResolveSingleTarget(query, out var single)) { single?.Events.Send(in msg); return; }
                 using var hits = ctx.QueryTargets(query, saturatedMessage: "事件目标查询缓冲已满，请收窄范围或碰撞层。");
                 for (int i = 0; i < hits.Count && ctx.CanContinue; i++)
                     if (hits.IsCurrent(i)) hits.Units[i].Events.Send(in msg);

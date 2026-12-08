@@ -96,15 +96,14 @@ namespace ZFramework.GAS.Editor
         {
             this.Unbind(); Clear(); if (_doc.Root == null) return;
             var so = _doc.Serialized(_doc.Root);
-            foreach (string path in new[] { "displayName", "description", "icon", "parameters", "autoCommit", "activationActions" })
+            foreach (var (path, label) in new[] {
+                ("displayName", (string)null), ("description", null), ("icon", null), ("parameters", null),
+                ("autoCommit", "激活时提交消耗与冷却"), ("activationActions", null),
+                ("abilityTags", "能力标识"), ("activationRequiredTags", "激活需要"), ("activationBlockedTags", "激活阻断"),
+                ("activationOwnedTags", "激活期间授予"), ("cancelAbilitiesWithTags", "激活时取消") })
             {
-                var field = new PropertyField(so.FindProperty(path), path == "autoCommit" ? "激活时提交消耗与冷却" : null);
-                Add(field); field.BindProperty(so.FindProperty(path));
-                field.RegisterCallback<SerializedPropertyChangeEvent>(e => _doc.NotifySerializedChange(so.targetObject, e.changedProperty.propertyPath));
-            }
-            foreach (var pair in new[] { ("abilityTags", "能力标识"), ("activationRequiredTags", "激活需要"), ("activationBlockedTags", "激活阻断"), ("activationOwnedTags", "激活期间授予"), ("cancelAbilitiesWithTags", "激活时取消") })
-            {
-                var field = new PropertyField(so.FindProperty(pair.Item1), pair.Item2); Add(field); field.BindProperty(so.FindProperty(pair.Item1));
+                var prop = so.FindProperty(path);
+                var field = new PropertyField(prop, label); Add(field); field.BindProperty(prop);
                 field.RegisterCallback<SerializedPropertyChangeEvent>(e => _doc.NotifySerializedChange(so.targetObject, e.changedProperty.propertyPath));
             }
             var title = new Label("门禁模拟器"); title.AddToClassList("panel-heading"); Add(title);

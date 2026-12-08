@@ -19,6 +19,12 @@ namespace ZFramework.GAS.Unity
         [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD"), Conditional("GAS_DIAGNOSTICS")]
         public static void Point(SkillExecutionContext context, string id, string label) => PointReached?.Invoke(context, id, label);
         public static event Action<SkillExecutionContext, TargetQueryBuffer> TargetsSelected;
+        internal static bool HasQueryListeners =>
+#if UNITY_EDITOR || DEVELOPMENT_BUILD || GAS_DIAGNOSTICS
+            TargetsSelected != null;
+#else
+            false;
+#endif
         [Conditional("UNITY_EDITOR"), Conditional("DEVELOPMENT_BUILD"), Conditional("GAS_DIAGNOSTICS")]
         internal static void Query(SkillExecutionContext context, TargetQueryBuffer buffer) => TargetsSelected?.Invoke(context, buffer);
     }

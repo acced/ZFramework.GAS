@@ -6,6 +6,7 @@ namespace ZFramework.GAS
         public GameplayAbilitySpec Ability { get; private set; }
         public int ActivationVersion { get; private set; }
         internal GameplayTaskHost Host;
+        internal GameplayAbilityTask PrevInAbility, NextInAbility;
         internal int Slot;
         private bool _abilityOwned;
         public bool IsActive { get; private set; }

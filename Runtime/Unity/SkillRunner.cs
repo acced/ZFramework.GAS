@@ -15,7 +15,6 @@ namespace ZFramework.GAS.Unity
         {
             public EffectEvaluationContext Values;
             public SkillExecutionContext Context;
-            public ExecutionLifetimeTask Lifetime;
             public ConditionalWeakTable<EffectEvaluationContext, Prepared> Casts;
         }
 
@@ -83,11 +82,9 @@ namespace ZFramework.GAS.Unity
             => Preview(asset, in target, values, checkTarget: true);
 
         private AbilityActivationCheck Preview(GameplayAbilityAsset asset, in SkillCastTarget target, EffectEvaluationContext values, bool checkTarget)
-        {
-            if (asset == null || !_skills.TryGetValue(asset, out Entry entry))
-                return new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能未授予");
-            return Evaluate(asset, entry, in target, values, checkTarget, false, out _);
-        }
+            => asset != null && _skills.TryGetValue(asset, out Entry entry)
+                ? Evaluate(asset, entry, in target, values, checkTarget, false, out _)
+                : new AbilityActivationCheck(AbilityActivationResult.Inactive, "技能未授予");
 
         private AbilityActivationCheck Evaluate(GameplayAbilityAsset asset, Entry entry, in SkillCastTarget target,
             EffectEvaluationContext values, bool checkTarget, bool activate, out Prepared prepared)
@@ -101,8 +98,7 @@ namespace ZFramework.GAS.Unity
             if (checkTarget)
             {
                 if (!target.IsCurrent) return new AbilityActivationCheck(AbilityActivationResult.Blocked, "目标单位已回收");
-                var rule = _services?.Get<ISkillCastValidator>();
-                if (rule != null)
+                if (_services?.Get<ISkillCastValidator>() is { } rule)
                 {
                     var check = rule.Check(asset, entry.Spec, in target, prepared.Values);
                     if (!check.Succeeded) return check;
@@ -120,46 +116,44 @@ namespace ZFramework.GAS.Unity
             GameplayAbilitySpec spec = entry.Spec;
 
             SkillExecutionContext execution = prepared.Context;
-            ExecutionLifetimeTask lifetime = prepared.Lifetime;
             if (execution == null || !execution.Reusable)
-            {
                 prepared.Context = execution = new SkillExecutionContext(asset, spec, target, prepared.Values, _services);
-                prepared.Lifetime = lifetime = new ExecutionLifetimeTask(execution);
-            }
             else execution.Reset(target, _services);
 
             execution.BindActivation();
             execution.Retain();
             try
             {
-                _owner.StartTask(spec, lifetime);
-                execution.Execute(entry.Actions);
-                if (execution.IsCastActive) CastStarted?.Invoke(execution);
-                lifetime.FinishIfIdle();
-                return result;
+                try
+                {
+                    execution.Execute(entry.Actions);
+                    if (execution.IsCastActive) CastStarted?.Invoke(execution);
+                    if (execution.IsCastActive)
+                    {
+                        if (spec.ActiveOwnedTasks == 0) { execution.Status = "完成"; _owner.EndAbility(spec); }
+                        else spec.AutoEndWhenIdle = true;
+                    }
+                    return result;
+                }
+                catch (Exception primary)
+                {
+                    if (execution.IsCastActive)
+                    {
+                        if (spec.ActiveOwnedTasks == 0)
+                        {
+                            execution.Status = "已取消";
+                            try { _owner.EndAbility(spec, cancelled: true); }
+                            catch (Exception cleanup)
+                            {
+                                if (!primary.Data.IsReadOnly) primary.Data["SkillCleanupException"] = cleanup;
+                            }
+                        }
+                        else spec.AutoEndWhenIdle = true;
+                    }
+                    throw;
+                }
             }
             finally { execution.Release(); }
-        }
-
-        private sealed class ExecutionLifetimeTask : GameplayAbilityTask, ISkillTaskState
-        {
-            public SkillExecutionContext Execution { get; }
-            public string ActionId => Execution.CurrentActionId;
-            public string State => Execution.Status;
-            public override string DiagnosticId => ActionId;
-
-            public ExecutionLifetimeTask(SkillExecutionContext execution) => Execution = execution;
-            protected override void OnTick(float deltaTime) => FinishIfIdle();
-
-            internal void FinishIfIdle()
-            {
-                if (!IsActive || !Execution.IsCastActive || Ability.ActiveOwnedTasks != 1) return;
-                Execution.Status = "完成";
-                Complete();
-                Ability.Owner.EndAbility(Ability);
-            }
-
-            protected override void OnEnd(bool cancelled) { if (cancelled) Execution.Status = "已取消"; }
         }
 
         public GameplayAbilitySpec GetSpec(GameplayAbilityAsset asset)

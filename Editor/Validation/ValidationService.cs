@@ -101,17 +101,17 @@ namespace ZFramework.GAS.Editor
             var cooldown = c.Document.Serialized(asset).FindProperty("cooldown").objectReferenceValue as GameplayEffectAsset;
             if (cooldown == null) return;
             var so = c.Document.Serialized(cooldown);
-            if (!PortRules.HasGrantedTag(so)) { c.Add(issues, Id, cooldown, "tags.granted", "冷却效果必须至少授予一个标签"); return; }
-            // 加载时未注册的标签会被跳过；一个都解析不出来时，运行期构造能力定义会直接抛异常。
             var granted = so.FindProperty("tags.granted"); var names = new List<string>();
-            for (int i = 0; i < granted.arraySize; i++)
+            for (int i = 0; granted != null && i < granted.arraySize; i++)
             {
                 string name = granted.GetArrayElementAtIndex(i).FindPropertyRelative("m_Name").stringValue;
                 if (string.IsNullOrWhiteSpace(name)) continue;
                 if (GameplayTagManager.RequestTag(name).IsValid) return;
                 names.Add(name);
             }
-            c.Add(issues, Id, cooldown, "tags.granted", "冷却授予的标签都未注册：「" + string.Join("」「", names) + "」。运行期构造能力定义会抛异常，请先在 Gameplay Tags 词表中注册");
+            c.Add(issues, Id, cooldown, "tags.granted", names.Count == 0
+                ? "冷却效果必须至少授予一个标签"
+                : "冷却授予的标签都未注册：「" + string.Join("」「", names) + "」。运行期构造能力定义会抛异常，请先在 Gameplay Tags 词表中注册");
         }
     }
     public sealed class ChainRule : ISkillValidationRule
@@ -119,13 +119,8 @@ namespace ZFramework.GAS.Editor
         public string Id => "GAS003";
         public void Validate(ValidationContext c, ScriptableObject asset, List<Issue> issues)
         {
-            if (asset is not GameplayEffectAsset) return;
-            bool Visit(ScriptableObject current, HashSet<ScriptableObject> path, int depth)
-            {
-                if (!path.Add(current) || depth > 8) return true;
-                bool bad = PortRules.Links(current).Any(l => Visit(l.Child, path, depth + 1)); path.Remove(current); return bad;
-            }
-            if (Visit(asset, new HashSet<ScriptableObject>(), 0)) c.Add(issues, Id, asset, "conditionalEffects", "子效果链成环，或深度超过 8");
+            if (asset is GameplayEffectAsset && PortRules.HasInvalidChain(asset))
+                c.Add(issues, Id, asset, "conditionalEffects", "子效果链成环，或深度超过 8");
         }
     }
     public sealed class DuplicateEffectRule : ISkillValidationRule
@@ -160,14 +155,7 @@ namespace ZFramework.GAS.Editor
             while (p.Next(true))
             {
                 if (p.propertyType != SerializedPropertyType.Integer || !p.name.EndsWith("AttributeId", StringComparison.Ordinal)) continue;
-                if (p.propertyPath.StartsWith("durationMagnitude.", StringComparison.Ordinal) && !p.serializedObject.FindProperty("useDurationMagnitude").boolValue ||
-                    p.propertyPath.StartsWith("periodMagnitude.", StringComparison.Ordinal) && !p.serializedObject.FindProperty("usePeriodMagnitude").boolValue) continue;
-                if (p.name == "captureAttributeId")
-                {
-                    string parent = p.propertyPath.Substring(0, p.propertyPath.LastIndexOf('.'));
-                    var kind = p.serializedObject.FindProperty(parent + ".kind");
-                    if (kind != null && (MagnitudeKind)kind.intValue != MagnitudeKind.AttributeScaled) continue;
-                }
+                if (!SkillFlowCommands.IsActiveMagnitudeField(p.serializedObject, p.propertyPath, p.name == "captureAttributeId" ? MagnitudeKind.AttributeScaled : (MagnitudeKind?)null)) continue;
                 if (p.intValue < 0 && p.name != "targetAttributeId") continue;
                 if (!AttributeCatalog.Entries.Any(e => e.id == p.intValue)) c.Add(issues, Id, asset, p.propertyPath, "属性 #" + p.intValue + " 不在词表中", IssueSeverity.Warning);
             }
@@ -205,9 +193,7 @@ namespace ZFramework.GAS.Editor
         /// <summary>Build every authored GAS definition, including assets not referenced by an ability.</summary>
         public static IReadOnlyList<Issue> CheckAll()
         {
-            string query = "t:GameplayAbilityAsset t:GameplayEffectAsset";
-            if (SkillEditorExtensions.Timeline is { } timeline) query += " t:" + timeline.AssetType.Name;
-            var assets = AssetDatabase.FindAssets(query).Select(AssetDatabase.GUIDToAssetPath).Distinct()
+            var assets = SkillReferenceGuard.Files()
                 .OrderBy(path => path, StringComparer.Ordinal).SelectMany(AssetDatabase.LoadAllAssetsAtPath)
                 .OfType<ScriptableObject>().Distinct().ToArray();
             var issues = new List<Issue>();

@@ -82,7 +82,7 @@ namespace ZFramework.GAS.Editor
         public void CreateGUI()
         {
             rootVisualElement.Clear(); rootVisualElement.AddToClassList("gas-editor"); rootVisualElement.AddToClassList("runtime-debug");
-            var sheet = AssetDatabase.LoadAssetAtPath<StyleSheet>("Packages/com.acced.zframework.gas/Editor/Window/SkillEditor.uss");
+            var sheet = SkillEditorWindow.LoadStyleSheet();
             if (sheet != null) rootVisualElement.styleSheets.Add(sheet);
             _abilities.Clear(); _tasks.Clear(); _tags.Clear(); _attributes.Clear(); _effects.Clear(); _actions.Clear();
             var toolbar = new Toolbar();
@@ -164,13 +164,16 @@ namespace ZFramework.GAS.Editor
             var foldout = new Foldout { text = title, value = true, viewDataKey = key, name = key };
             var content = new VisualElement(); foldout.Add(content); _scroll.Add(foldout); return content;
         }
-        private static void Resize(List<Row> rows, VisualElement host, int count, bool ability = false, bool task = false)
+        private static void BindRows<T>(List<Row> rows, VisualElement host, IReadOnlyList<T> items, Action<Row, T> bind, bool ability = false, bool task = false)
         {
+            if (host == null) return;
+            int count = items.Count;
             while (rows.Count > count) { rows[rows.Count - 1].RemoveFromHierarchy(); rows.RemoveAt(rows.Count - 1); }
             while (rows.Count < count) { var row = new Row(ability, task); rows.Add(row); host.Add(row); }
             var empty = host.Q<Label>("empty");
             if (count == 0 && empty == null) { empty = new Label("暂无") { name = "empty" }; empty.AddToClassList("debug-detail"); host.Add(empty); }
-            if (count > 0) empty?.RemoveFromHierarchy();
+            else if (count > 0) empty?.RemoveFromHierarchy();
+            for (int i = 0; i < count; i++) bind(rows[i], items[i]);
         }
         private void RefreshTrace(RuntimeSnapshot snapshot)
         {
@@ -210,14 +213,12 @@ namespace ZFramework.GAS.Editor
             _scroll.style.display = snapshot != null ? DisplayStyle.Flex : DisplayStyle.None;
             _unitName.text = snapshot?.UnitName ?? "尚未观察单位";
             if (snapshot == null) return;
-            Resize(_abilities, _abilityHost, snapshot.Abilities.Count, ability: true);
-            for (int i = 0; i < _abilities.Count; i++)
+            BindRows(_abilities, _abilityHost, snapshot.Abilities, (row, value) =>
             {
-                var value = snapshot.Abilities[i]; var row = _abilities[i]; row.Asset = value.Asset;
+                row.Asset = value.Asset; row.ActionId = null;
                 string status = value.Active ? "激活中" : value.OnCooldown ? "冷却中" : !value.TagGatePassed ? "标签门禁未通过" : "可尝试施放";
                 if (value.Active && value.OnCooldown) status += " · 冷却中";
                 if ((value.Active || value.OnCooldown) && !value.TagGatePassed) status += " · 标签门禁未通过";
-                row.ActionId = null;
                 if (!value.ActivationCheck.Succeeded)
                     status += "\n当前激活检查：" + value.ActivationCheck.Message + (value.ActivationCheck.Tag.IsValid ? " · " + value.ActivationCheck.Tag.Name : "") +
                         (value.ActivationCheck.Amount > 0 ? " · " + value.ActivationCheck.Amount.ToString("0.###") : "");
@@ -232,45 +233,36 @@ namespace ZFramework.GAS.Editor
                     value.CooldownDuration > 0 ? value.CooldownRemaining / value.CooldownDuration : -1,
                     value.OnCooldown && value.CooldownRemaining <= 0 ? "冷却标签仍在（无有限计时）" : $"冷却 {value.CooldownRemaining:0.00} / {value.CooldownDuration:0.00}s");
                 row.tooltip = "显示实际施放时的资源、标签或冷却门槛。";
-            }
-            Resize(_actions, _actionHost, snapshot.Actions.Count, ability: true);
-            for (int i = 0; i < _actions.Count; i++)
+            }, ability: true);
+            BindRows(_actions, _actionHost, snapshot.Actions, (row, state) =>
             {
-                var state = snapshot.Actions[i]; var row = _actions[i]; row.Asset = state.Asset; row.ActionId = state.Id;
+                row.Asset = state.Asset; row.ActionId = state.Id;
                 row.Fill((state.Asset != null ? state.Asset.DisplayName : "技能") + " · 技能任务", state.State, SkillColors.Task);
-            }
-            if (_taskHost != null) Resize(_tasks, _taskHost, snapshot.Tasks.Count, task: true);
-            for (int i = 0; i < _tasks.Count; i++)
+            }, ability: true);
+            BindRows(_tasks, _taskHost, snapshot.Tasks, (row, task) =>
             {
-                var task = snapshot.Tasks[i];
-                _tasks[i].Fill(task.AbilityName + " · " + task.ClipName,
-                    $"{task.Time:0.00} / {task.Duration:0.00}s" + (task.Loop ? "  · 循环" : ""), SkillColors.Animation);
-                task.BindStrip(_tasks[i].Strip);
-            }
-            Resize(_tags, _tagHost, snapshot.Tags.Count);
-            for (int i = 0; i < _tags.Count; i++)
+                row.Fill(task.AbilityName + " · " + task.ClipName, $"{task.Time:0.00} / {task.Duration:0.00}s" + (task.Loop ? "  · 循环" : ""), SkillColors.Animation);
+                task.BindStrip(row.Strip);
+            }, task: true);
+            BindRows(_tags, _tagHost, snapshot.Tags, (row, tag) =>
             {
-                var tag = snapshot.Tags[i];
-                _tags[i].Fill(tag.Value.Name, "计数 ×" + tag.Count, SkillColors.Cost);
-                _tags[i].EnableInClassList("debug-tag-new", snapshot.CapturedAt - tag.AddedAt < .6);
-            }
-            Resize(_attributes, _attributeHost, snapshot.Attributes.Count);
-            for (int i = 0; i < _attributes.Count; i++)
+                row.Fill(tag.Value.Name, "计数 ×" + tag.Count, SkillColors.Cost);
+                row.EnableInClassList("debug-tag-new", snapshot.CapturedAt - tag.AddedAt < .6);
+            });
+            BindRows(_attributes, _attributeHost, snapshot.Attributes, (row, a) =>
             {
-                var a = snapshot.Attributes[i]; var row = _attributes[i];
                 row.Fill(a.Name + "  #" + a.Id.Value, $"基础 {a.BaseValue:0.##}   →   当前 {a.CurrentValue:0.##}    差值 {a.Delta:+0.##;-0.##;0}", SkillColors.Task);
                 row.EnableInClassList("debug-positive", a.Delta > 0); row.EnableInClassList("debug-negative", a.Delta < 0);
-            }
-            Resize(_effects, _effectHost, snapshot.Effects.Count);
-            for (int i = 0; i < _effects.Count; i++)
+            });
+            BindRows(_effects, _effectHost, snapshot.Effects, (row, effect) =>
             {
-                var effect = snapshot.Effects[i]; bool infinite = effect.Policy == EffectDurationPolicy.Infinite;
-                _effects[i].Fill(effect.Name + "  ×" + effect.Stacks,
+                bool infinite = effect.Policy == EffectDurationPolicy.Infinite;
+                row.Fill(effect.Name + "  ×" + effect.Stacks,
                     (infinite ? "无限" : "持续") + (effect.Period > 0 ? $"  ·  周期 {effect.Period:0.##}s" : "") + $"  ·  来源 {effect.SourceName}",
                     infinite ? SkillColors.Infinite : SkillColors.Duration,
                     infinite ? 1 : effect.Duration > 0 ? effect.Remaining / effect.Duration : 0,
                     infinite ? "∞" : $"剩余 {effect.Remaining:0.00} / {effect.Duration:0.00}s");
-            }
+            });
         }
     }
 }

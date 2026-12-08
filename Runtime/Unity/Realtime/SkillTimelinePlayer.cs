@@ -34,7 +34,6 @@ namespace ZFramework.GAS.Unity
             SkillAnimationAsset animation = asset.Animation();
             if (animation == null) return;
             SkillAnimationDefinition def = animation.Definition;
-            if (!execution.IsCastActive) return;
 
             IAnimationDriver driver = def.Clip != null ? _driver : null;
             if (_timelines.TryGetValue(asset, out AnimationTask timeline) && timeline.Definition == def && timeline.CanReplay)

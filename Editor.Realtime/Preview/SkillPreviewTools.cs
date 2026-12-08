@@ -73,18 +73,10 @@ namespace ZFramework.GAS.Editor
             if (forward.sqrMagnitude < 1e-6f) forward = Vector3.forward;
             else forward.Normalize();
             var orientation = Quaternion.LookRotation(forward);
-            var right = orientation * Vector3.right;
-            var upAxis = orientation * Vector3.up;
             var color = SkillColors.Cue;
             if (shape.Kind == TargetQueryKind.Line)
             {
-                float half = shape.HalfExtents.x, height = shape.HalfExtents.y;
-                var a = center - right * half; var b = center + right * half;
-                var aEnd = a + forward * radius; var bEnd = b + forward * radius;
-                var up = upAxis * height;
-                Line(a - up, b - up, color); Line(a - up, aEnd - up, color); Line(b - up, bEnd - up, color); Line(aEnd - up, bEnd - up, color);
-                Line(a + up, b + up, color); Line(a + up, aEnd + up, color); Line(b + up, bEnd + up, color); Line(aEnd + up, bEnd + up, color);
-                Line(a - up, a + up, color); Line(b - up, b + up, color); Line(aEnd - up, aEnd + up, color); Line(bEnd - up, bEnd + up, color);
+                DrawBox(center + forward * shape.HalfExtents.z, orientation, shape.HalfExtents, color);
                 return;
             }
             Vector3 At(float degrees) => center + Quaternion.AngleAxis(degrees, Vector3.up) * forward * radius;
@@ -94,17 +86,17 @@ namespace ZFramework.GAS.Editor
             if (shape.Kind != TargetQueryKind.Sector)
                 for (int i = 1; i <= 48; i++) { float a = (i - 1) * Mathf.PI / 24, b = i * Mathf.PI / 24; Line(center + new Vector3(0, Mathf.Sin(a), Mathf.Cos(a)) * radius, center + new Vector3(0, Mathf.Sin(b), Mathf.Cos(b)) * radius, color * new Color(1, 1, 1, .35f)); }
         }
+        private void DrawBox(Vector3 center, Quaternion rotation, Vector3 halfSize, Color color)
+        {
+            Vector3 Corner(int bits) => center + rotation * Vector3.Scale(halfSize,
+                new Vector3((bits & 1) == 0 ? -1 : 1, (bits & 2) == 0 ? -1 : 1, (bits & 4) == 0 ? -1 : 1));
+            for (int i = 0; i < 8; i++) for (int axis = 1; axis <= 4; axis *= 2)
+                if ((i & axis) == 0) Line(Corner(i), Corner(i | axis), color);
+        }
         internal void Hitbox(SkillColliderVolume v)
         {
             var color = SkillColors.Cue;
-            if (v.IsBox)
-            {
-                Vector3 Corner(int bits) => v.Center + v.Rotation * Vector3.Scale(v.HalfSize,
-                    new Vector3((bits & 1) == 0 ? -1 : 1, (bits & 2) == 0 ? -1 : 1, (bits & 4) == 0 ? -1 : 1));
-                for (int i = 0; i < 8; i++) for (int axis = 1; axis <= 4; axis *= 2)
-                    if ((i & axis) == 0) Line(Corner(i), Corner(i | axis), color);
-                return;
-            }
+            if (v.IsBox) { DrawBox(v.Center, v.Rotation, v.HalfSize, color); return; }
             var up = v.Axis.sqrMagnitude > 0 ? v.Axis.normalized : Vector3.up;
             var x = Vector3.Cross(up, Mathf.Abs(up.y) < .9f ? Vector3.up : Vector3.right).normalized;
             var z = Vector3.Cross(x, up);

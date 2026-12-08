@@ -61,6 +61,14 @@ namespace ZFramework.GAS.Editor
                 if(field.GetValue(action) is SkillAction[] children) foreach(var child in children)
                     Visit(child,detached || action.IsDetachedBranch(field.Name),depth+1,scope);
         }
+        internal static bool IsActiveMagnitudeField(SerializedObject data, string path, MagnitudeKind? requiredKind)
+        {
+            if (path.StartsWith("durationMagnitude.", StringComparison.Ordinal) && !data.FindProperty("useDurationMagnitude").boolValue ||
+                path.StartsWith("periodMagnitude.", StringComparison.Ordinal) && !data.FindProperty("usePeriodMagnitude").boolValue) return false;
+            if (!requiredKind.HasValue) return true;
+            var kind = data.FindProperty(path.Substring(0, path.LastIndexOf('.') + 1) + "kind");
+            return kind == null || (MagnitudeKind)kind.intValue == requiredKind.Value;
+        }
         internal static HashSet<string> RequiredEffectParameters(GameplayEffectAsset effect)
         {
             var seen=new HashSet<GameplayEffectAsset>();var ids=new HashSet<string>();
@@ -70,12 +78,8 @@ namespace ZFramework.GAS.Editor
                 using var data=new SerializedObject(current);var cursor=data.GetIterator();
                 while(cursor.Next(true)){
                     if(cursor.propertyType==SerializedPropertyType.ObjectReference && cursor.objectReferenceValue is GameplayEffectAsset child){Visit(child);continue;}
-                    if(cursor.name!="parameterId" || cursor.propertyType!=SerializedPropertyType.String || string.IsNullOrEmpty(cursor.stringValue))continue;
-                    string path=cursor.propertyPath;
-                    if(path.StartsWith("durationMagnitude.") && !data.FindProperty("useDurationMagnitude").boolValue ||
-                        path.StartsWith("periodMagnitude.") && !data.FindProperty("usePeriodMagnitude").boolValue)continue;
-                    var kind=data.FindProperty(path.Substring(0,path.LastIndexOf('.')+1)+"kind");
-                    if(kind==null || kind.intValue==(int)MagnitudeKind.Parameter)ids.Add(cursor.stringValue);
+                    if(cursor.name=="parameterId" && cursor.propertyType==SerializedPropertyType.String && !string.IsNullOrEmpty(cursor.stringValue) &&
+                        IsActiveMagnitudeField(data,cursor.propertyPath,MagnitudeKind.Parameter)) ids.Add(cursor.stringValue);
                 }
             }
             Visit(effect);return ids;

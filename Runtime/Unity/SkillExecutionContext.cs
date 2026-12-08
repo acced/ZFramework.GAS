@@ -36,7 +36,6 @@ namespace ZFramework.GAS.Unity
             public readonly AbilitySourceIdentity Source;
             public readonly Stack<TargetQueryBuffer> Buffers = new();
             public TargetSearcher Searcher;
-            public object Input;
             public int Version, Users;
             public float TimeScale = 1f;
 
@@ -50,6 +49,7 @@ namespace ZFramework.GAS.Unity
         private struct Branch
         {
             public AbilitySourceIdentity Target;
+            public object Input;
             public Vector3 Position, Forward;
             public bool HasExplicitForward;
             public GameplayEvent? Event;
@@ -77,7 +77,7 @@ namespace ZFramework.GAS.Unity
         public AbilitySystemComponent Source => _state.Source.Owner;
         public AbilitySystemComponent Target => _branch.Target?.Owner;
         public EffectEvaluationContext Values { get; }
-        public object Input => _state.Input;
+        public object Input => _branch.Input;
         public GameplayEvent? Event => _branch.Event;
         public SkillExecutionServices Services { get; }
         public string CurrentActionId { get; internal set; }
@@ -144,6 +144,23 @@ namespace ZFramework.GAS.Unity
         /// <summary>A point branch has no implicit occupant. Resolve one from the project world when needed.</summary>
         public SkillExecutionContext WithPoint(Vector3 point) => Selected(null, null, point);
 
+        public SkillExecutionContext WithDirection(Vector3 direction)
+        {
+            var scope = new SkillExecutionContext(this);
+            if (direction.sqrMagnitude > 1e-8f) { scope._branch.Forward = direction.normalized; scope._branch.HasExplicitForward = true; }
+            return scope;
+        }
+
+        public SkillExecutionContext WithInput(object input)
+        {
+            var scope = new SkillExecutionContext(this);
+            scope._branch.Input = input;
+            return scope;
+        }
+
+        /// <summary>Detach a branch so remaining actions survive caster cancellation or death.</summary>
+        public SkillExecutionContext Detached() => new(this) { _detached = true };
+
         public SkillExecutionContext WithEvent(GameplayEvent message)
         {
             var result = new SkillExecutionContext(this);
@@ -162,8 +179,7 @@ namespace ZFramework.GAS.Unity
 
         internal void Reset(SkillCastTarget target, SkillUnitServices services)
         {
-            _branch = new Branch { Target = target.Identity };
-            _state.Input = target.Input;
+            _branch = new Branch { Target = target.Identity, Input = target.Input };
             _detached = false;
             _state.TimeScale = 1f;
             CurrentActionId = null; Status = "就绪";
@@ -187,7 +203,20 @@ namespace ZFramework.GAS.Unity
         internal void Cleanup(IReadOnlyList<SkillActionDefinition> actions, IDisposable request)
         {
             request?.Dispose();
-            if (actions.Count > 0) new SkillExecutionContext(this) { _detached = true }.Execute(actions);
+            if (actions.Count > 0) Detached().Execute(actions);
+        }
+
+        internal bool TryResolveSingleTarget(TargetQueryDefinition query, out AbilitySystemComponent unit)
+        {
+            unit = null;
+            if (SkillActionDebug.HasQueryListeners || query.Kind is not (TargetQueryKind.Self or TargetQueryKind.FixedTarget)) return false;
+            var candidate = query.Kind == TargetQueryKind.Self ? Source : Target;
+            if (candidate != null)
+            {
+                int generation = candidate.Generation;
+                if (Allows(query, candidate) && candidate.Generation == generation && CanContinue) unit = candidate;
+            }
+            return true;
         }
 
         public GameplayEffectSpec Effect(GameplayEffectDefinition definition)

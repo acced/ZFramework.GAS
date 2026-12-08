@@ -73,13 +73,12 @@ namespace ZFramework.GAS.Editor
             foreach (var behaviour in _instance.GetComponentsInChildren<Behaviour>(true))
                 if (behaviour != null) behaviour.enabled = false;
             foreach (var ps in _instance.GetComponentsInChildren<ParticleSystem>(true))
-                if (ps != null) ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+                ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
             if (_clip != null)
             {
                 try
                 {
-                    AnimationClipEditors.GetDuration(_clip);
-                    AnimationClipEditors.TryGet(_clip, out var editor);
+                    AnimationClipEditors.GetDuration(_clip, out var editor);
                     _sampler = editor.CreatePreview(_instance, _clip);
                     _sampler.Sample(0);
                 }
@@ -122,13 +121,15 @@ namespace ZFramework.GAS.Editor
         {
             _contentBounds = _bounds;
             var source = _instance.transform;
-            if (_range is TargetShape shape)
+            void AddShape(TargetShape shape, SkillOrigin origin, Vector3 offset, float yaw)
             {
-                var center = _rangeOrigin == SkillOrigin.Target || _rangeOrigin == SkillOrigin.TargetPoint
+                var basePos = origin is SkillOrigin.Target or SkillOrigin.TargetPoint
                     ? source.TransformPoint(Vector3.forward * _targetDistance) : source.position;
-                _tools.Query(shape, source, center);
-                _contentBounds.Encapsulate(new Bounds(center, Vector3.one * (2 * Mathf.Max(shape.Radius, shape.HalfExtents.magnitude))));
+                var center = basePos + source.rotation * offset;
+                _tools.Query(shape, source, center, yaw);
+                _contentBounds.Encapsulate(new Bounds(center, Vector3.one * (2f * Mathf.Max(shape.Radius, shape.HalfExtents.magnitude))));
             }
+            if (_range is TargetShape selectedShape) AddShape(selectedShape, _rangeOrigin, Vector3.zero, 0f);
             var animation = _doc.Root?.Animation();
             if (animation == null || animation.hitWindows == null) return;
             EffectEvaluationContext values;
@@ -147,14 +148,7 @@ namespace ZFramework.GAS.Editor
                         _contentBounds.Encapsulate(new Bounds(weapon.Center, weapon.IsBox ? weapon.HalfSize * 2f : Vector3.one * (2f * (weapon.Radius + weapon.Axis.magnitude))));
                     }
                     else if (TargetQuery.IsVolume(query.Kind))
-                    {
-                        var windowShape = query.ResolveShape(values);
-                        var origin = query.EffectiveOrigin is SkillOrigin.Target or SkillOrigin.TargetPoint
-                            ? source.TransformPoint(Vector3.forward * _targetDistance) : source.position;
-                        var center = origin + source.rotation * window.offset;
-                        _tools.Query(windowShape, source, center, window.yaw);
-                        _contentBounds.Encapsulate(new Bounds(center, Vector3.one * (2f * Mathf.Max(windowShape.Radius, windowShape.HalfExtents.magnitude))));
-                    }
+                        AddShape(query.ResolveShape(values), query.EffectiveOrigin, window.offset, window.yaw);
                 }
                 catch (Exception error) { _rangeNote ??= error.Message; }
             }

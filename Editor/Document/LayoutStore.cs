@@ -71,33 +71,33 @@ namespace ZFramework.GAS.Editor
             node.position = position; _dirty = true;
         }
         public Vector2 FlowPosition(string owner, string id, Vector2 fallback)
-            => _data.flow?.Find(n => n.owner == owner && n.actionId == id)?.position ?? fallback;
-        internal void PruneFlow(string owner,ICollection<string> live)
+            => _data.flow.Find(n => n.owner == owner && n.actionId == id)?.position ?? fallback;
+        internal void PruneFlow(string owner, ICollection<string> live)
         {
-            if (_data.flow!=null && _data.flow.RemoveAll(n=>n.owner==owner && n.actionId!="$entry" && !live.Contains(n.actionId))>0) _dirty=true;
+            if (_data.flow.RemoveAll(n => n.owner == owner && n.actionId != "$entry" && !live.Contains(n.actionId)) > 0) _dirty = true;
         }
         internal void PruneDeletedEntries(IEnumerable<ScriptableObject> assets)
         {
-            if(_data.flow==null || _data.flow.Count==0)return;
-            var valid=new HashSet<string>();
-            foreach(var asset in assets){
-                string key=AssetReferences.Key(asset)+"#";
-                if(asset is GameplayAbilityAsset)valid.Add(key+"activationActions");
+            if (_data.flow.Count == 0) return;
+            var valid = new HashSet<string>();
+            foreach (var asset in assets)
+            {
+                string key = AssetReferences.Key(asset) + "#";
+                if (asset is GameplayAbilityAsset) valid.Add(key + "activationActions");
                 if (SkillEditorExtensions.Supports(asset))
                 {
                     using var so = new SerializedObject(asset);
                     foreach (var entry in SkillEditorExtensions.Entries(so)) valid.Add(key + entry.Id);
                 }
             }
-            if(_data.flow.RemoveAll(e=>!valid.Contains(e.owner))>0)_dirty=true;
+            if (_data.flow.RemoveAll(e => !valid.Contains(e.owner)) > 0) _dirty = true;
         }
         internal void ResetFlowPositions(string owner)
         {
-            if (_data.flow != null && _data.flow.RemoveAll(n => n.owner == owner) > 0) _dirty = true;
+            if (_data.flow.RemoveAll(n => n.owner == owner) > 0) _dirty = true;
         }
         public void SetFlowPosition(string owner, string id, Vector2 position)
         {
-            _data.flow ??= new List<FlowLayout>();
             var item = _data.flow.Find(n => n.owner == owner && n.actionId == id);
             if (item == null) _data.flow.Add(item = new FlowLayout { owner = owner, actionId = id });
             item.position = position; _dirty = true;
