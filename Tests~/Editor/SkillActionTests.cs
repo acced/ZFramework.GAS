@@ -161,6 +161,52 @@ namespace ZFramework.GAS.Editor.Tests
             var runner = new SkillRunner(owner, services); runner.Grant(skill); runner.TryCast(skill);
             CollectionAssert.AreEqual(new[] { a, b }, seen);
         }
+        [Test] public void EmptySelectionRunsOnceOnParentAfterFilteringAndDoesNotLeakAcrossCasts()
+        {
+            var owner = new AbilitySystemComponent();
+            var target = new AbilitySystemComponent();
+            var board = new Board { Units = new[] { owner, owner } };
+            var services = new SkillUnitServices();
+            services.Set<ISkillTargetSource>(board);
+            int misses = 0, hits = 0;
+            var step = new SelectTargetsAction {
+                targets = new TargetQuery { kind = TargetQueryKind.Project, sourceKey = "row" },
+                actions = new SkillAction[] { new CaptureAction { Callback = _ => hits++ } },
+                onEmpty = new SkillAction[] { new CaptureAction { Callback = c => {
+                    Assert.AreSame(target, c.Target);
+                    Assert.AreEqual(Vector3.up, c.Services.RequireTargetPosition());
+                    Assert.AreEqual("payload", c.Input);
+                    misses++;
+                } } }
+            };
+            var skill = Skill(step);
+            var runner = new SkillRunner(owner, services);
+            runner.Grant(skill);
+            var input = new SkillCastTarget(target, point: Vector3.up).WithInput("payload");
+            Assert.IsTrue(runner.TryCast(skill, input).Succeeded);
+            board.Units = new[] { target };
+            Assert.IsTrue(runner.TryCast(skill, input).Succeeded);
+            Assert.AreEqual((1, 1), (misses, hits));
+        }
+        [Test] public void CancellationDuringSelectionIsNotAMiss()
+        {
+            var owner = new AbilitySystemComponent();
+            var services = new SkillUnitServices();
+            services.Set<ISkillTargetSource>(new CancelSelection());
+            var skill = Skill(new SelectTargetsAction {
+                targets = new TargetQuery { kind = TargetQueryKind.Project, sourceKey = "row" },
+                onEmpty = new SkillAction[] { new CaptureAction { Callback = _ => Assert.Fail("cancelled") } }
+            });
+            var runner = new SkillRunner(owner, services);
+            var spec = runner.Grant(skill);
+            runner.TryCast(skill);
+            Assert.IsFalse(spec.IsActive);
+        }
+        sealed class CancelSelection : ISkillTargetSource
+        {
+            public void Collect(string key, SkillExecutionContext c, SkillTargetResults results)
+                => c.Source.CancelAbility(c.Ability);
+        }
         [Test] public void RecycledCandidateIsSkippedAfterAnEarlierBranchChangesItsGeneration()
         {
             var owner = new AbilitySystemComponent(); var a = new AbilitySystemComponent(); var b = new AbilitySystemComponent();
@@ -168,7 +214,8 @@ namespace ZFramework.GAS.Editor.Tests
             int count = 0;
             var skill = Skill(new SelectTargetsAction {
                 targets = new TargetQuery { kind = TargetQueryKind.Project, sourceKey = "row" },
-                actions = new SkillAction[] { new CaptureAction { Callback = c => { count++; b.Clear(); } } }
+                actions = new SkillAction[] { new CaptureAction { Callback = c => { count++; b.Clear(); } } },
+                onEmpty = new SkillAction[] { new CaptureAction { Callback = _ => Assert.Fail("stale hit") } }
             });
             var runner = new SkillRunner(owner, services); runner.Grant(skill); runner.TryCast(skill);
             Assert.AreEqual(1, count);

@@ -53,6 +53,9 @@ namespace ZFramework.GAS.Editor
                 }
                 if(asset is GameplayEffectAsset)continue;
                 if (field.propertyType != SerializedPropertyType.String || string.IsNullOrEmpty(field.stringValue)) continue;
+                if (field.name == "sourceKey" && SkillSourcePicker.Unknown(field))
+                    context.Add(issues, "GAS_SOURCE", asset, field.propertyPath, "项目来源未登记：" + field.stringValue + "。请核对来源键。",
+                        IssueSeverity.Warning, track: "@field", elementId: field.propertyPath);
                 if (field.name != "parameterId" && field.name != "booleanParameterId") continue;
                 int dot = field.propertyPath.LastIndexOf('.');
                 var parent = dot >= 0 ? serialized.FindProperty(field.propertyPath.Substring(0, dot)) : null;

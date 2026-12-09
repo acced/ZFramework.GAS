@@ -18,7 +18,10 @@ namespace ZFramework.GAS.Editor
             }
             var kind = property.FindPropertyRelative("kind");
             Field("kind", "命中来源");
-            var key = Field("sourceKey", "来源键");
+            var key = SkillSourcePicker.Create(property.FindPropertyRelative("sourceKey"), SkillSourceKind.Target, "项目来源键");
+            var menu = key.Q<ToolbarMenu>();
+            var input = key.Q<TextField>();
+            root.Add(key);
             var hint = new HelpBox("", HelpBoxMessageType.Info); root.Add(hint);
             var origin = Field("origin", "查询原点"); var radius = Field("radius", "半径 / 长度");
             var angle = Field("angle", "扇形角度"); var width = Field("width", "宽"); var height = Field("height", "高");
@@ -31,7 +34,8 @@ namespace ZFramework.GAS.Editor
                 bool volume = TargetQuery.IsVolume(mode);
                 void Show(VisualElement e, bool show) => e.style.display = show ? DisplayStyle.Flex : DisplayStyle.None;
                 Show(key, mode is TargetQueryKind.Hitbox or TargetQueryKind.Project);
-                key.label = mode == TargetQueryKind.Hitbox ? "碰撞体槽位" : "项目来源键";
+                if (menu != null) Show(menu, mode == TargetQueryKind.Project);
+                input.label = mode == TargetQueryKind.Hitbox ? "碰撞体槽位" : "项目来源键";
                 hint.text = mode switch {
                     TargetQueryKind.Hitbox => "在单位的 Skill Hitboxes 组件绑定武器 Collider，填写相同的槽位名。",
                     TargetQueryKind.Project => "由单位接入的 ISkillTargetSource 提供对象；几何预演不执行项目逻辑。",

@@ -277,10 +277,12 @@ namespace ZFramework.GAS.Unity
         ReadOnlyMemory<Vector3> GetPoints(string key, SkillExecutionContext cast);
     }
 
+    public sealed class SkillPointKeyAttribute : PropertyAttribute { }
+
     [Serializable, DisplayName("遍历项目位置")]
     public sealed class SelectPointsAction : SkillAction
     {
-        [FlowField("位置来源")] public string sourceKey;
+        [SkillPointKey, FlowField("位置来源")] public string sourceKey;
         [SerializeReference, FlowBranch("每个位置")] public SkillAction[] actions = Array.Empty<SkillAction>();
 
         public override SkillActionDefinition Build(SkillActionBuildContext builder)
@@ -311,16 +313,20 @@ namespace ZFramework.GAS.Unity
     {
         [FlowField("目标", nameof(TargetQuery.kind))] public TargetQuery targets = new();
         [SerializeReference, FlowBranch("每个目标")] public SkillAction[] actions = Array.Empty<SkillAction>();
+        [SerializeReference, FlowBranch("无目标")] public SkillAction[] onEmpty = Array.Empty<SkillAction>();
 
         public override SkillActionDefinition Build(SkillActionBuildContext builder)
         {
             builder.Query(targets);
             TargetQueryDefinition query = targets.Build();
             SkillActionDefinition[] branch = builder.Build(actions);
+            SkillActionDefinition[] empty = builder.Build(onEmpty);
 
             return Define("选择目标", ctx =>
             {
                 using var hits = ctx.QueryTargets(query, saturatedMessage: "目标查询缓冲区已满。");
+                // A filtered miss belongs to the parent. Cancellation or stale hits are not misses.
+                if (hits.Count == 0 && !hits.Saturated && ctx.CanContinue) ctx.Execute(empty);
                 for (int i = 0; i < hits.Count && ctx.CanContinue; i++)
                     if (hits.IsCurrent(i)) ctx.Selected(hits.Units[i], hits.Transforms[i], hits.PointAt(i)).Execute(branch);
             });

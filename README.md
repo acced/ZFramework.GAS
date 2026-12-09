@@ -25,7 +25,7 @@ Unity 技能工具库：纯 C# GAS 运行时、资产编排、技能时间轴与
 - 施加效果：`ApplyEffectAction`。
 - 标签、属性和 Bool 参数条件分支：`ConditionalAction`。
 - 发送玩法事件：`SendGameplayEventAction`。
-- 对查询到的每个目标执行分支：`SelectTargetsAction`。
+- 对查询到的每个目标执行分支，或在筛选后没有目标时执行一次“无目标”分支：`SelectTargetsAction`。
 - 延时、等待事件或等待目标输入：`WaitSkillAction`。
 
 项目行为通过 `SkillAction` / `GameplayAbilityTask` 扩展。修改器统一由 Effects 管理，不开放绕过效果生命周期的属性 modifier 写入口。

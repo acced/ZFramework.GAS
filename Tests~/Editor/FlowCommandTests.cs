@@ -3,13 +3,63 @@ using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
 using UnityEditor;
+using UnityEditor.UIElements;
 using UnityEngine;
+using UnityEngine.UIElements;
 using ZFramework.GAS.Unity;
 
 namespace ZFramework.GAS.Editor.Tests
 {
     public sealed class FlowCommandTests
     {
+        [SkillSource(SkillSourceKind.Target, "testlane.unit", "测试目标", ValidatePrefix = "testlane.")]
+        [SkillSource(SkillSourceKind.Point, "testlane.cell", "测试位置", ValidatePrefix = "testlane.")]
+        sealed class TestCatalog { }
+
+        [Test]
+        public void SourcePickerWritesTheBoundKeySupportsUndoAndLeavesOtherProvidersAlone()
+        {
+            var asset = ScriptableObject.CreateInstance<GameplayAbilityAsset>();
+            var host = ScriptableObject.CreateInstance<EditorWindow>();
+            try
+            {
+                asset.activationActions = new SkillAction[] {
+                    new SelectTargetsAction { targets = new TargetQuery { kind = TargetQueryKind.Project, sourceKey = "testlane.typo" } },
+                    new SelectPointsAction { sourceKey = "testlane.unit" }
+                };
+                using var so = new SerializedObject(asset);
+                var query = so.FindProperty("activationActions.Array.data[0].targets");
+                var key = query.FindPropertyRelative("sourceKey");
+                var point = so.FindProperty("activationActions.Array.data[1].sourceKey");
+                Assert.IsTrue(SkillSourcePicker.Unknown(key));
+                Assert.IsTrue(SkillSourcePicker.Unknown(point));
+                host.Show();
+                var field = new TargetQueryDrawer().CreatePropertyGUI(query);
+                host.rootVisualElement.Add(field);
+                field.Bind(so);
+                var menu = field.Q<ToolbarMenu>().menu;
+                var actions = menu.MenuItems().OfType<DropdownMenuAction>();
+                Assert.IsFalse(actions.Any(a => a.name.EndsWith("testlane.cell")));
+                actions.Single(a => a.name.EndsWith("testlane.unit")).Execute();
+                Assert.AreEqual("testlane.unit", ((SelectTargetsAction)asset.activationActions[0]).targets.sourceKey);
+                Assert.IsFalse(SkillSourcePicker.Unknown(key));
+                Undo.PerformUndo();
+                so.Update();
+                Assert.AreEqual("testlane.typo", key.stringValue);
+                var points = new SkillPointKeyDrawer().CreatePropertyGUI(point);
+                host.rootVisualElement.Add(points);
+                points.Bind(so);
+                points.Q<ToolbarMenu>().menu.MenuItems().OfType<DropdownMenuAction>()
+                    .Single(a => a.name.EndsWith("testlane.cell")).Execute();
+                Assert.AreEqual("testlane.cell", ((SelectPointsAction)asset.activationActions[1]).sourceKey);
+                query.FindPropertyRelative("kind").intValue = (int)TargetQueryKind.Hitbox;
+                Assert.IsFalse(SkillSourcePicker.Unknown(key));
+                point.stringValue = "other.dynamic";
+                Assert.IsFalse(SkillSourcePicker.Unknown(point));
+            }
+            finally { host.Close(); UnityEngine.Object.DestroyImmediate(asset); }
+        }
+
         [Test] public void MovingAcrossBranchesKeepsIdsAndUndoRestoresOriginalOrder()
         {
             var root=ScriptableObject.CreateInstance<GameplayAbilityAsset>();
